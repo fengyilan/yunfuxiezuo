@@ -6,6 +6,7 @@ lib/
 *.cat
 python314.*
 *.zip
+!novelwriter/assets/sample.zip
 unins000.*
 
 # ===== Python 缓存 =====
