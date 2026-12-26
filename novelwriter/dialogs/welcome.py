@@ -85,7 +85,7 @@ ALIGN_MARKERS: tuple[tuple[str, Qt.AlignmentFlag], ...] = (
 
 
 class GuiWelcome(NDialog):
-    """GUI: 关于云桴写作 — the author's welcome letter.
+    """GUI: 云桴写作介绍 — the author's welcome letter.
 
     Custom: the letter can be edited in place. Whatever is saved goes to a
     file in the user's config folder; when that file exists it wins over the
@@ -99,7 +99,7 @@ class GuiWelcome(NDialog):
 
     LETTER_NAME = "欢迎信.md"
     ASSET_NAME = "text/welcome_zh.md"
-    WINDOW_TITLE = "关于云桴写作"
+    WINDOW_TITLE = "云桴写作介绍"
 
     def __init__(
         self,
@@ -153,8 +153,11 @@ class GuiWelcome(NDialog):
         # build shows the letter read-only: no 编辑 button, and no line pointing
         # at a file in the config folder.
         self.letterEditable = not getattr(sys, "frozen", False)
-        self.btnEdit = QPushButton(self.tr("编辑"), self)
-        self.btnEdit.clicked.connect(self._startEditing)
+        # Custom: the 编辑 button must not exist at all in a packaged build. A
+        # child widget that is only kept out of the layout is still shown by
+        # Qt, and it lands at the top-left of the page, over the text. Create
+        # it only when the letter really is editable.
+        self.btnEdit: QPushButton | None = None
         self.btnSave = QPushButton(self.tr("保存"), self)
         self.btnSave.clicked.connect(self._saveLetter)
         self.btnCancel = QPushButton(self.tr("取消"), self)
@@ -164,6 +167,8 @@ class GuiWelcome(NDialog):
 
         self.btnBox = QDialogButtonBox(self)
         if self.letterEditable:
+            self.btnEdit = QPushButton(self.tr("编辑"), self)
+            self.btnEdit.clicked.connect(self._startEditing)
             self.btnBox.addButton(self.btnEdit, QtRoleAction)
         self.btnBox.addButton(self.btnSave, QtRoleAction)
         self.btnBox.addButton(self.btnCancel, QtRoleAction)
@@ -200,7 +205,12 @@ class GuiWelcome(NDialog):
             source = "正在显示你的自定义版本。文件：{0}".format(custom)
         elif builtin.is_file():
             text = builtin.read_text(encoding="utf-8")
-            source = "正在显示随包内置版本。点「编辑」改一份，会存到：{0}".format(custom)
+            if self.letterEditable:
+                source = "正在显示随包内置版本。点「编辑」改一份，会存到：{0}".format(custom)
+            else:
+                # Custom: a packaged build has no 编辑 button, so the line
+                # must not point at a file or at a button that is not there.
+                source = "正在显示随包内置版本。"
         else:
             text = "没有找到这份文字。"
             source = "内置版本缺失：{0}".format(builtin)
@@ -288,9 +298,9 @@ class GuiWelcome(NDialog):
     def _setEditing(self, state: bool) -> None:
         """Switch between reading and editing."""
         self.stack.setCurrentIndex(1 if state else 0)
-        # Custom: a packaged build never adds the 编辑 button to the box, so it
-        # must also never be made visible here, or it would float over the page.
-        if self.letterEditable:
+        # Custom: a packaged build never creates the 编辑 button, so there is
+        # nothing to show or hide here.
+        if self.btnEdit is not None:
             self.btnEdit.setVisible(not state)
         self.btnClose.setVisible(not state)
         self.btnSave.setVisible(state)

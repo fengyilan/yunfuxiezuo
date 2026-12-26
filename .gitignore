@@ -35,4 +35,7 @@ prototype/*.png
 *.tmp
 ~$*
 
+# ===== 打包时现生成的清单，不进仓库 =====
+packaging/version_info.txt
+
 get-pip.py

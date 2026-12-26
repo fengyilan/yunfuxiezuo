@@ -15,8 +15,12 @@
 
 param(
     [string]$Python = 'D:\novelWriter\_build\python\python.exe',
-    # 注入到包里的版本号：默认 0.1.0（用户版），打测试版传 0.1.1。
+    # 注入到包里的版本号：默认 0.1.0（用户版），打测试版传 0.1.7、0.1.8。
     [string]$Version = '0.1.0',
+    # 档位：dev 开发版 / test 测试版 / stable 用户版。
+    # 只写进包内 meta.toml 的 type 字段，供「版本说明」显示；不影响版本号。
+    [ValidateSet('dev', 'test', 'stable')]
+    [string]$Kind = 'test',
     # 产物目录，故意与自用运行目录 D:\yunfuxiezuo 分开：
     # 若两者共用同一目录，打一次包就把自用档的版本号冲成别的号。
     # 打测试版用 -Target D:\yunfuxiezuo-release-0.1.1，别往 -release 上盖。
@@ -47,6 +51,61 @@ $patched = $origInit -replace '__version__(\s*)= "0\.1\.\d+"', "__version__`$1= 
 Set-Content -LiteralPath $initPy -Value $patched -NoNewline -Encoding UTF8
 "发布号注入: $relVer"
 
+# 版本资源（Custom 2026-12-26，船长要求 exe 右键属性里有版本号）。
+# 只填文件版本、产品版本、产品名称、文件说明四类；公司名、版权、商标一律留空。
+# 这份清单每次打包现生成，PyInstaller 通过 spec 的 version= 参数读取，不进仓库。
+$v4 = @($relVer -split '\.')
+while ($v4.Count -lt 4) { $v4 += '0' }
+$v4 = @($v4[0], $v4[1], $v4[2], $v4[3])
+$vTuple = ($v4 -join ', ')
+$vDot = ($v4 -join '.')
+$verInfo = @"
+# 由 build.ps1 每次打包现生成，不进仓库。
+VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers=($vTuple),
+    prodvers=($vTuple),
+    mask=0x3f, flags=0x0, OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)
+  ),
+  kids=[
+    StringFileInfo([
+      StringTable('080404b0', [
+        StringStruct('FileDescription', '云桴写作 · 一个小说作者工具'),
+        StringStruct('FileVersion', '$vDot'),
+        StringStruct('InternalName', 'yunfuxiezuo'),
+        StringStruct('OriginalFilename', '云桴写作.exe'),
+        StringStruct('ProductName', '云桴写作'),
+        StringStruct('ProductVersion', '$vDot')
+      ])
+    ]),
+    VarFileInfo([VarStruct('Translation', [2052, 1200])])
+  ]
+)
+"@
+$verInfoPath = Join-Path $Repo 'packaging\version_info.txt'
+Set-Content -LiteralPath $verInfoPath -Value $verInfo -Encoding UTF8
+"版本资源: 文件版本 $vDot / 产品名 云桴写作"
+
+# 构建信息（Custom 2026-12-26）。程序启动时读 assets/meta.toml 显示在「版本说明」
+# 里，源码里那份是上游原版数据（2026-11-30 / windows-setup / github），直接打进包
+# 会让用户以为这是上游官方安装包。这里按当次打包写入真实值，打完在 finally 里还原
+# 源码那份，绝不让打包数据留在工作区被提交。
+$metaPath = Join-Path $Repo 'novelwriter\assets\meta.toml'
+$origMeta = $null
+if (Test-Path -LiteralPath $metaPath) {
+    $origMeta = Get-Content -LiteralPath $metaPath -Raw -Encoding UTF8
+}
+$stamp = (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz')
+$metaText = @"
+[Build]
+timestamp = "$stamp"
+type = "$Kind"
+format = "portable"
+install_source = "local"
+"@
+Set-Content -LiteralPath $metaPath -Value $metaText -Encoding UTF8
+"构建信息: $stamp / $Kind / portable / local"
+
 $start = Get-Date
 $code = 1
 try {
@@ -59,6 +118,9 @@ try {
     $code = $LASTEXITCODE
 } finally {
     Set-Content -LiteralPath $initPy -Value $origInit -NoNewline -Encoding UTF8
+    if ($null -ne $origMeta) {
+        Set-Content -LiteralPath $metaPath -Value $origMeta -NoNewline -Encoding UTF8
+    }
 }
 $elapsed = (Get-Date) - $start
 if ($code -ne 0) {

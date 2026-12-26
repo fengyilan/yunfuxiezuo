@@ -780,6 +780,17 @@ class GuiMain(QMainWindow):
         dialog.exec()
 
     @pyqtSlot()
+    def showQuickStartDialog(self) -> None:
+        """Custom: 快速上手，与作者序言同一个窗口样式。"""
+        dialog = GuiWelcomeLetter(
+            self,
+            title="快速上手",
+            assetName="text/quickstart_zh.md",
+            confName="快速上手.md",
+        )
+        dialog.exec()
+
+    @pyqtSlot()
     def showAboutQtDialog(self) -> None:
         """Show the Qt about dialog."""
         # Custom: Qt 自带的 aboutQt() 只有「此程序使用 Qt 版本 x」这一句走翻译，

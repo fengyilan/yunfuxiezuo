@@ -350,8 +350,6 @@ class ProjectBuilder:
         aDoc.writeDocument(
             (
                 "{author}[br]\n"
-                "{address} 1[br]\n"
-                "{address} 2 <<\n"
                 "\n"
                 "[vspace:5]\n"
                 "\n"
@@ -362,7 +360,6 @@ class ProjectBuilder:
                 ">> {count}: [field:{field}] <<\n"
             ).format(
                 author=project.data.author or trAuthor,
-                address=self.tr("Address Line"),
                 title=project.data.name or trName,
                 by=self.tr("By"),
                 count=self.tr("Word Count"),

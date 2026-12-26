@@ -1135,27 +1135,35 @@ class GuiMainMenu(QMenuBar):
         # Help
         self.helpMenu = qtAddMenu(self, self.tr("帮助(&H)"))
 
-        # Custom: 只保留四项。报告问题、提问、官网都已移除，它们全部指向上游的
-        # novelwriter.io 与 saga-soft 仓库。
-        # 帮助手册走随包 PDF（assets/manual.pdf，官方原版自带，2.7 MB），不是在线站。
+        # Custom: 介绍类文档集中在 docs/云桴写作介绍 ，菜单按同一顺序排：
+        # 云桴写作介绍 → 快速上手 → 使用说明 → 隐私与保护，之后一条分隔线，
+        # 再是版本说明与关于 Qt。
+        # 前三项里两个是随包 md（assets/text/*.md）+ 内置窗口，不调外部程序；
+        # 使用说明走随包 PDF（assets/manual.pdf），F1 打开。
         # config.pdfDocs 会优先找 manual_<BCP47>.pdf，例如中文放 manual_zh-CN.pdf
         # 就自动生效，找不到才回落到英文 manual.pdf。
-        # 「关于云桴写作」打开随包的作者序言（assets/text/welcome_zh.md），排在
-        # 第一项；原来的关于对话框改叫「版本说明」，排在它后面。
+        # 报告问题、提问、官网均已移除，它们全部指向上游的 novelwriter.io。
 
-        # Help > 关于云桴写作（作者序言，排第一）
-        self.aWelcomeDoc = qtAddAction(self.helpMenu, self.tr("关于云桴写作"))
+        # Help > 云桴写作介绍（作者序言，排第一）
+        self.aWelcomeDoc = qtAddAction(self.helpMenu, self.tr("云桴写作介绍"))
         self.aWelcomeDoc.triggered.connect(self.mainGui.showWelcomeLetterDialog)
+
+        # Help > 快速上手（给第一次打开的人）
+        self.aQuickStart = qtAddAction(self.helpMenu, self.tr("快速上手"))
+        self.aQuickStart.triggered.connect(self.mainGui.showQuickStartDialog)
+
+        # Help > 使用说明（随包 PDF，F1）
+        self.aHelpDocs = qtAddAction(self.helpMenu, self.tr("使用说明"))
+        self.aHelpDocs.setShortcut("F1")
+        self.aHelpDocs.triggered.connect(self._openUserManualFile)
+        self.mainGui.addAction(self.aHelpDocs)
 
         # Help > 隐私与保护（含反馈和支持，与序言同一个窗口）
         self.aPrivacyDoc = qtAddAction(self.helpMenu, self.tr("隐私与保护"))
         self.aPrivacyDoc.triggered.connect(self.mainGui.showPrivacyLetterDialog)
 
-        # Help > 帮助手册
-        self.aHelpDocs = qtAddAction(self.helpMenu, self.tr("帮助手册"))
-        self.aHelpDocs.setShortcut("F1")
-        self.aHelpDocs.triggered.connect(self._openUserManualFile)
-        self.mainGui.addAction(self.aHelpDocs)
+        # Help > 分隔线：上面是介绍类文档，下面是程序自身信息
+        self.helpMenu.addSeparator()
 
         # Help > 版本说明（关于对话框：版本号、版权、Qt 信息）
         self.aAboutNW = qtAddAction(self.helpMenu, self.tr("版本说明"))

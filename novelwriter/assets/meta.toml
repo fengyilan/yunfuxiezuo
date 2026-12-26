@@ -1,6 +1,5 @@
-
 [Build]
-timestamp = "2026-11-30T18:08:29+01:00"
-type = "stable"
-format = "windows-setup"
-install_source = "github"
+timestamp = ""
+type = "source"
+format = ""
+install_source = ""

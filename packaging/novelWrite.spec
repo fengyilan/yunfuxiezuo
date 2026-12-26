@@ -44,6 +44,16 @@ datas = [
     (os.path.join("..", "novelwriter", "assets"), "assets"),
 ]
 
+# Custom: 2026-12-26 让 exe 右键属性里有版本号。
+# build.ps1 按本次注入的版本号生成这份资源清单（文件版本、产品版本、产品
+# 名称、文件说明），公司名与版权留空；清单由脚本现生成，不进仓库。
+# Custom: 2026-12-26 走 SPECPATH 定位，不能用 ".."，spec 执行时的进程工作
+# 目录取决于调用方（从仓库根调 build.ps1 时 ".." 会指到仓库外一层，导致这里
+# 判定为不存在、版本资源被静默跳过）。LICENSE 那段同理。
+_versionInfo = os.path.normpath(os.path.join(SPECPATH, "version_info.txt"))
+if not os.path.isfile(_versionInfo):
+    _versionInfo = None
+
 # Custom: GPL 要求分发二进制时随附许可证。两个都要带，文件名不改：
 # LICENSE.md 是 GPL v3 全文（含云桴写作与上游 novelWriter 两段版权声明），
 # LICENSE.txt 是包内嵌 Python 解释器的许可证。目标目录写 "."（PyInstaller 6
@@ -170,6 +180,7 @@ exe = EXE(
     console=False,
     disable_windowed_traceback=False,
     icon=os.path.join("..", "novelwriter", "assets", "icons", "novelwriter.ico"),
+    version=_versionInfo,
 )
 
 coll = COLLECT(
