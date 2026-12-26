@@ -1,0 +1,38 @@
+# ===== 运行时与二进制：不进仓库 =====
+lib/
+*.exe
+*.dll
+*.pyd
+*.cat
+python314.*
+*.zip
+unins000.*
+
+# ===== Python 缓存 =====
+__pycache__/
+*.pyc
+
+# ===== 开发备份（每次改源码留的 .bak-日期-标签）=====
+*.bak-*
+*.bak
+
+# ===== 本地数据与锁 =====
+novelwriter.toml
+nwProject.lock
+*.log
+_debug_*.log*
+
+# ===== 工程数据（不是源码）=====
+测试工程/
+Sample Project/
+Scripts/
+
+# ===== 原型截图与图片产物 =====
+prototype/shots/
+prototype/*.png
+
+# ===== 临时 =====
+*.tmp
+~$*
+
+get-pip.py

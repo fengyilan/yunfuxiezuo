@@ -1,0 +1,124 @@
+# Build the onedir test package of novelWrite.
+#
+# Usage, from anywhere:
+#   pwsh -File D:\novelwriter\yunfuxiezuo-dev\packaging\build.ps1
+#   pwsh -File ...\build.ps1 -Version 0.1.1 -Target D:\yunfuxiezuo-release-0.1.1
+#
+# 版本档位（船长 2026-12-25 定，锚 045）：
+#   开发版 0.1.2  只在 dev 源码里，不打包
+#   测试版 0.1.1  打包冻结，开发告一段落交船长
+#   用户版 0.1.0  对外发布，本脚本默认值
+#
+# Everything heavy (pip cache, temp, work dir, dist dir) stays on D, since
+# the C drive on this machine is nearly full. The zip never goes into the
+# repository; only this script and the spec do.
+
+param(
+    [string]$Python = 'D:\novelWriter\_build\python\python.exe',
+    # 注入到包里的版本号：默认 0.1.0（用户版），打测试版传 0.1.1。
+    [string]$Version = '0.1.0',
+    # 产物目录，故意与自用运行目录 D:\yunfuxiezuo 分开：
+    # 若两者共用同一目录，打一次包就把自用档的版本号冲成别的号。
+    # 打测试版用 -Target D:\yunfuxiezuo-release-0.1.1，别往 -release 上盖。
+    [string]$Target = 'D:\yunfuxiezuo-release'
+)
+
+$ErrorActionPreference = 'Stop'
+
+$Repo = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
+$Build = 'D:\novelWriter\_build'
+$env:PIP_CACHE_DIR = Join-Path $Build 'pip-cache'
+$env:TEMP = Join-Path $Build 'tmp'
+$env:TMP = $env:TEMP
+New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
+
+$spec = Join-Path $Repo 'packaging\novelWrite.spec'
+$dist = Join-Path $Build 'dist'
+$work = Join-Path $Build 'work'
+
+# 版本号注入：git 里的 __version__ 是 dev 号（0.1.2），打出来的包必须是指定档位
+# （默认 0.1.0 用户版，-Version 0.1.1 为测试版）。
+# PyInstaller 直接编译源码，所以只能先临时改、打完无论如何还原——
+# 绝不能让打包用的号留在工作区里被提交。
+$relVer = $Version
+$initPy = Join-Path $Repo 'novelwriter\__init__.py'
+$origInit = Get-Content -LiteralPath $initPy -Raw -Encoding UTF8
+$patched = $origInit -replace '__version__(\s*)= "0\.1\.\d+"', "__version__`$1= `"$relVer`""
+Set-Content -LiteralPath $initPy -Value $patched -NoNewline -Encoding UTF8
+"发布号注入: $relVer"
+
+$start = Get-Date
+$code = 1
+try {
+    & $Python -m PyInstaller `
+        --noconfirm `
+        --clean `
+        --distpath $dist `
+        --workpath $work `
+        $spec
+    $code = $LASTEXITCODE
+} finally {
+    Set-Content -LiteralPath $initPy -Value $origInit -NoNewline -Encoding UTF8
+}
+$elapsed = (Get-Date) - $start
+if ($code -ne 0) {
+    throw "PyInstaller failed with exit code $code"
+}
+
+# 产物目录名来自 spec 的 APP_NAME（现为「云桴写作」），跟着一起改。
+$out = Join-Path $dist '云桴写作'
+"构建耗时: {0:mm\:ss} ({1:N1} 秒)" -f $elapsed, $elapsed.TotalSeconds
+"产物目录: $out"
+$size = (Get-ChildItem $out -Recurse -File | Measure-Object -Property Length -Sum).Sum
+"产物大小: {0:N1} MB" -f ($size / 1MB)
+
+# The webengine check is an acceptance item, not a nicety.
+$webEngine = Get-ChildItem $out -Recurse -Filter 'QtWebEngineCore.dll' -ErrorAction SilentlyContinue
+if ($webEngine) {
+    throw "产物里出现 QtWebEngineCore.dll：$($webEngine.FullName)"
+}
+"webengine 检查: 目录里没有 QtWebEngineCore.dll"
+
+if (Test-Path -LiteralPath $Target) {
+    Remove-Item -LiteralPath $Target -Recurse -Force
+}
+New-Item -ItemType Directory -Force -Path $Target | Out-Null
+Copy-Item -Path (Join-Path $out '*') -Destination $Target -Recurse -Force
+# The desktop shortcut takes its icon from the install root, and the copy
+# above wipes the target first, so put it back on every build.
+# 根上这份图标是给桌面快捷方式引用的，名字跟 exe 一起用产品名；
+# 包内资源 _internal\assets\icons\novelwriter.ico 是 PyInstaller 的原始资源，不动。
+$ico = Join-Path $Target '_internal\assets\icons\novelwriter.ico'
+if (Test-Path -LiteralPath $ico) {
+    Copy-Item -LiteralPath $ico -Destination (Join-Path $Target '云桴写作.ico') -Force
+}
+
+# 对外发布只带 12 套主题（船长 2026-12-26 定，清单见 _share\对外主题白名单-12套.md）。
+# dev 源码与自用目录仍全带 101 套，这里只裁 $Target 这个产物，不动源码。
+# 白名单 = 6 浅 + 6 深，含两套云桴自制主题，且必须含两个官方默认：程序找不到主题时回退要用。
+$keepThemes = @(
+    'yunfu_light.toml', 'yunfu.toml',
+    'default_light.toml', 'default_dark.toml',
+    'otium_light.toml', 'chalky_soil.toml', 'grey_light.toml', 'primer_light.toml',
+    'nord.toml', 'tomorrow_night.toml', 'catppuccin_mocha.toml', 'waterlily_dark.toml'
+)
+$themeDir = Join-Path $Target '_internal\assets\themes'
+if (-not (Test-Path -LiteralPath $themeDir)) {
+    throw "产物里找不到主题目录: $themeDir"
+}
+$missing = @($keepThemes | Where-Object { -not (Test-Path -LiteralPath (Join-Path $themeDir $_)) })
+if ($missing.Count -gt 0) {
+    throw "白名单主题在产物里缺失: $($missing -join ', ')"
+}
+$cut = 0
+Get-ChildItem -LiteralPath $themeDir -Filter '*.toml' -File | ForEach-Object {
+    if ($keepThemes -notcontains $_.Name) {
+        Remove-Item -LiteralPath $_.FullName -Force
+        $cut++
+    }
+}
+"主题裁剪: 保留 $($keepThemes.Count) 套，移除 $cut 套"
+
+"已装到: $Target"
+$disk = Get-PSDrive D
+"D 盘剩余: {0:N2} GB" -f ($disk.Free / 1GB)
