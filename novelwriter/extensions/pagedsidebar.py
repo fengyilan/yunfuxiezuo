@@ -55,10 +55,24 @@ class NPagedSideBar(QToolBar):
 
     buttonClicked = pyqtSignal(int)
 
-    def __init__(self, parent: QWidget) -> None:
+    def __init__(
+        self,
+        parent: QWidget,
+        rowScale: float = 1.7,
+        flat: bool = False,
+        labelScale: float | None = None,
+    ) -> None:
+        """Custom: rowScale 放大每行高度，flat 换成扁平样式——选中项
+        白底加左侧竖条、不画箭头。labelScale 单独控制分组标题的行高，
+        标题要比按钮矮一截，否则整栏排不下。默认值保持上游原样，其他
+        窗口不受影响。
+        """
         super().__init__(parent=parent)
 
         self._labelCol = None
+        self._rowScale = rowScale
+        self._labelScale = rowScale if labelScale is None else labelScale
+        self._flat = flat
         self._spacerHeight = self.fontMetrics().height() // 2
         self._buttons: dict[int, _PagedToolButton] = {}
 
@@ -86,13 +100,13 @@ class NPagedSideBar(QToolBar):
 
     def addLabel(self, text: str) -> None:
         """Add a new label to the toolbar."""
-        label = _NPagedToolLabel(self, self._labelCol)
+        label = _NPagedToolLabel(self, self._labelCol, rowScale=self._labelScale)
         label.setText(text)
         self.insertWidget(self._stretchAction, label)
 
     def addButton(self, text: str, buttonId: int = -1) -> None:
         """Add a new button to the toolbar."""
-        button = _PagedToolButton(self)
+        button = _PagedToolButton(self, rowScale=self._rowScale, flat=self._flat)
         button.setText(text)
         button.setAccessibleName(text)
         self.insertWidget(self._stretchAction, button)
@@ -117,16 +131,17 @@ class NPagedSideBar(QToolBar):
 
 
 class _PagedToolButton(QToolButton):
-    __slots__ = ("_aH", "_bH", "_tM")
+    __slots__ = ("_aH", "_bH", "_flat", "_tM")
 
-    def __init__(self, parent: QWidget) -> None:
+    def __init__(self, parent: QWidget, rowScale: float = 1.7, flat: bool = False) -> None:
         super().__init__(parent=parent)
 
         self.setSizePolicy(QtSizeExpanding, QtSizeFixed)
         self.setCheckable(True)
+        self._flat = flat
 
         fH = self.fontMetrics().height()
-        self._bH = round(fH * 1.7)
+        self._bH = round(fH * rowScale)
         self._tM = (self._bH - fH) // 2
         self._aH = 2 * fH // 7
         self.setFixedHeight(self._bH)
@@ -151,6 +166,29 @@ class _PagedToolButton(QToolButton):
         width = self.width()
         height = self.height()
         palette = self.palette()
+
+        # Custom: 扁平样式——选中是整行白底加左侧竖条，不画箭头，
+        # 悬停是极淡的一层高亮，整体更接近成品软件的设置页。
+        if self._flat:
+            if self.isChecked():
+                painter.setBrush(palette.base())
+                painter.drawRect(0, 0, width, height)
+                painter.setBrush(palette.highlight())
+                painter.drawRect(0, 0, 3, height)
+            elif opt.state & QtMouseOver == QtMouseOver:  # pragma: no cover
+                hoverCol = palette.highlight().color()
+                hoverCol.setAlpha(38)
+                painter.setBrush(hoverCol)
+                painter.drawRect(0, 0, width, height)
+
+            painter.setPen(palette.text().color())
+            painter.drawText(
+                QRectF(20, 0, width - 32, height),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                self.text(),
+            )
+            painter.end()
+            return
 
         if opt.state & QtMouseOver == QtMouseOver:  # pragma: no cover
             painter.setBrush(SHARED.theme.activeBase)
@@ -195,13 +233,18 @@ class _PagedToolButton(QToolButton):
 class _NPagedToolLabel(QLabel):
     __slots__ = ("_bH", "_tM", "_textCol")
 
-    def __init__(self, parent: QWidget, textColor: QColor | None = None) -> None:
+    def __init__(
+        self,
+        parent: QWidget,
+        textColor: QColor | None = None,
+        rowScale: float = 1.7,
+    ) -> None:
         super().__init__(parent=parent)
 
         self.setSizePolicy(QtSizeExpanding, QtSizeFixed)
 
         fH = self.fontMetrics().height()
-        self._bH = round(fH * 1.7)
+        self._bH = round(fH * rowScale)
         self._tM = (self._bH - fH) // 2
         self.setFixedHeight(self._bH)
 

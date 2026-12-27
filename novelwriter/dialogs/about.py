@@ -82,7 +82,7 @@ class GuiAbout(NDialog):
 
         # 许可声明（GPL v3 合规要求，保留）
         self.nwLicence = QLabel(
-            "本项目基于 novelWriter，遵循 "
+            "本软件基于 novelWriter，遵循 "
             + formatLink("https://www.gnu.org/licenses/gpl-3.0.html", "GPL v3.0"),
             self,
         )

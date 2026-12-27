@@ -776,7 +776,12 @@ class GuiProjectTree(RowBandMixin, QTreeView):
 
         item = SHARED.project.tree[sHandle]
         while item is not None and not item.isRootType():
-            item = SHARED.project.tree[item.parent] if item.parent else None
+            # Fix: 2026-12-27 ProjectItem 上取父节点是 itemParent，不是 parent。
+            # 写成 item.parent 时，凡在卡片根下新建文档就抛
+            # AttributeError: 'ProjectItem' object has no attribute 'parent'，
+            # 建章节直接弹错误框（船长实机撞到）。
+            pHandle = item.itemParent
+            item = SHARED.project.tree[pHandle] if pHandle else None
         if item is None:
             return False
         return item.itemClass in CARD_ROOTS

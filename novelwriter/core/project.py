@@ -344,11 +344,11 @@ class NWProject:
         appVersion = xmlReader.appVersion or self.tr("Unknown")
         if not xmlParsed:
             if xmlReader.state == XMLReadState.NOT_NWX_FILE:
-                SHARED.error("这个文件不像是云桴写作项目文件。")
+                SHARED.error("这个文件不像是云桴写作小说文件。")
             elif xmlReader.state == XMLReadState.UNKNOWN_VERSION:
                 SHARED.error(
-                    "未知或不支持的云桴写作项目文件格式。"
-                    "当前版本的云桴写作无法打开这个项目。"
+                    "未知或不支持的云桴写作小说文件格式。"
+                    "当前版本的云桴写作无法打开这本小说。"
                     "该文件由云桴写作 {0} 版本保存。".format(appVersion)
                 )
             else:
@@ -359,8 +359,8 @@ class NWProject:
         # ====================
 
         if (xmlReader.state == XMLReadState.WAS_LEGACY or self._storage.hasBreakingChanges()) and not SHARED.question(
-            "这个项目的文件格式即将升级。"
-            "如果继续，旧版本的云桴写作将无法再打开这个项目。要继续吗？"
+            "这本小说的文件格式即将升级。"
+            "如果继续，旧版本的云桴写作将无法再打开这本小说。要继续吗？"
         ):
             return False
 
@@ -368,9 +368,9 @@ class NWProject:
         # =========================
 
         if xmlReader.hexVersion > hexToInt(__hexversion__) and not SHARED.question(
-            "这个项目是由更新版本的云桴写作保存的，"
+            "这本小说是由更新版本的云桴写作保存的，"
             "版本号为 {0}，而当前版本是 {1}。如果继续打开，"
-            "部分属性和设置可能无法保留，但项目整体应该没问题。"
+            "部分属性和设置可能无法保留，但小说整体应该没问题。"
             "要继续打开吗？".format(appVersion, __version__),
             warn=True,
         ):
@@ -410,8 +410,8 @@ class NWProject:
             if self._storage.kind == nwProjectKind.BACKUP:
                 stamp = self._storage.timeStamp
                 if SHARED.question(
-                    "这个项目是一份备份副本。要把它转为独立项目，"
-                    "好让云桴写作把它和原项目区分开吗？",
+                    "这本小说是一份备份副本。要把它转为独立小说，"
+                    "好让云桴写作把它和原小说区分开吗？",
                     info=self.tr("Backup from: {0}").format(CONFIG.localDateTime(stamp)) if stamp else "",
                 ):
                     self._data.setUuid("")
@@ -419,8 +419,8 @@ class NWProject:
                 self.setProjectChanged(True)
 
             elif (other := CONFIG.recentProjects.findCopy(storePath, self._data.uuid)) and SHARED.question(
-                "这个项目看起来是另一个项目的副本：可能是在云桴写作之外复制的，"
-                "也可能是备份副本。要把它转为独立项目，好让云桴写作把两者区分开吗？",
+                "这本小说看起来是另一本小说的副本：可能是在云桴写作之外复制的，"
+                "也可能是备份副本。要把它转为独立小说，好让云桴写作把两者区分开吗？",
                 info=self.tr("Path: {0}").format(other),
             ):
                 self._data.setUuid("")

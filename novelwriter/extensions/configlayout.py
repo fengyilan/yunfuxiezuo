@@ -23,7 +23,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 from __future__ import annotations
 
 from PyQt6.QtCore import QPoint, Qt
-from PyQt6.QtGui import QColor, QPalette
+from PyQt6.QtGui import QColor, QFont, QPalette
 from PyQt6.QtWidgets import (
     QAbstractButton,
     QFrame,
@@ -101,6 +101,10 @@ class NScrollableForm(QScrollArea):
         self._first = True
         self._indent = 12
 
+        # Custom: 标签对齐与节标题样式，只在设置页开启，其他窗口保持上游原样
+        self._labelAlign = QtAlignLeftMiddle
+        self._largeHeadings = False
+
         self._sections: dict[int, QLabel] = {}
         self._editableLabel: dict[str, QLabel] = {}
         self._editableHelp: dict[str, NColorLabel] = {}
@@ -169,6 +173,20 @@ class NScrollableForm(QScrollArea):
         """Set the indentation of each row."""
         self._indent = max(indent, 0)
 
+    def setRowSpacing(self, spacing: int) -> None:
+        """Custom: set the spacing between rows on every page."""
+        self._layout.setSpacing(spacing)
+        for boxLayout in self._sectionLayout.values():
+            boxLayout.setSpacing(spacing)
+
+    def setLargeHeadings(self, enabled: bool = True) -> None:
+        """Custom: draw the page heading as the page title."""
+        self._largeHeadings = enabled
+
+    def setLabelAlignment(self, align: Qt.AlignmentFlag) -> None:
+        """Custom: set the alignment of the setting labels."""
+        self._labelAlign = align
+
     ##
     #  Methods
     ##
@@ -219,8 +237,16 @@ class NScrollableForm(QScrollArea):
         """
         qLabel = QLabel(label, self)
         qLabel.setAlignment(qtVisualAlign(self, QtAlignLeftMiddle))
-        qLabel.setFont(SHARED.theme.guiFontB)
         qLabel.setContentsMargins(0, 4, 0, 4)
+
+        if identifier is not None and self._largeHeadings:
+            # Custom: 每一页顶上的节标题放大成整页主标题
+            headFont = QFont(SHARED.theme.guiFontB)
+            headFont.setPointSizeF(headFont.pointSizeF() * 1.75)
+            qLabel.setFont(headFont)
+            qLabel.setContentsMargins(0, 8, 0, 16)
+        else:
+            qLabel.setFont(SHARED.theme.guiFontB)
 
         if identifier is not None:
             box = QWidget(self._widget)
@@ -272,7 +298,7 @@ class NScrollableForm(QScrollArea):
         qWidget.setAccessibleName(label)
 
         qLabel = QLabel(label or "", self)
-        qLabel.setAlignment(qtVisualAlign(self, QtAlignLeftMiddle))
+        qLabel.setAlignment(qtVisualAlign(self, self._labelAlign))
         qLabel.setIndent(self._indent)
         qLabel.setBuddy(qWidget)
         if editable:
@@ -287,7 +313,7 @@ class NScrollableForm(QScrollArea):
                 wrap=True,
                 indent=self._indent,
             )
-            qHelp.setAlignment(qtVisualAlign(self, QtAlignLeftMiddle))
+            qHelp.setAlignment(qtVisualAlign(self, self._labelAlign))
             qHelp.setBuddy(qWidget)
             qWidget.setAccessibleDescription(helpText)
             labelBox = QVBoxLayout()

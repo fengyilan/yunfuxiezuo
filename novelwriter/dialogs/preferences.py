@@ -80,8 +80,19 @@ class GuiPreferences(NDialog):
         logger.debug("Create: GuiPreferences")
         self.setObjectName("GuiPreferences")
         self.setWindowTitle(self.tr("Preferences"))
-        self.setMinimumSize(600, 500)
-        self.resize(*CONFIG.prefsWinSize)
+        # Custom: 最小尺寸按实测定。宽度 700 够（侧栏 170 + 表单 500，无横向
+        # 滚动条）；高度 620 是「四组十二行在侧栏里不溢出」的硬下限——实测
+        # 620 时栏高 536、十二行用掉 534，缩到 470 时栏高只剩 386，「高级」
+        # 两条会被 QToolBar 收进底部的扩展箭头里。
+        self.setMinimumSize(700, 620)
+        # Custom: 配置里存的是上次的窗口尺寸，可能是大屏上拖出来的。换到
+        # 小屏后原尺寸会把窗口撑得比屏幕还大，所以按当前屏幕可用区夹一次。
+        winW, winH = CONFIG.prefsWinSize
+        if (qScreen := self.screen()) is not None:  # pragma: no branch
+            avail = qScreen.availableGeometry()
+            winW = min(winW, int(avail.width() * 0.92))
+            winH = min(winH, int(avail.height() * 0.92))
+        self.resize(max(winW, 700), max(winH, 620))
 
         # Title
         self.titleLabel = NColorLabel(
@@ -103,14 +114,28 @@ class GuiPreferences(NDialog):
         self.searchText.addAction(self.searchAction, QLineEdit.ActionPosition.TrailingPosition)
 
         # SideBar
-        self.sidebar = NPagedSideBar(self)
+        # Custom: 行高放大、换扁平样式，侧栏铺一层淡底与正文分开。
+        # 分组标题行高单独压低，否则四组标题加八个按钮排不进窗口。
+        self.sidebar = NPagedSideBar(self, rowScale=2.6, flat=True, labelScale=1.5)
         self.sidebar.setLabelColor(SHARED.theme.helpText)
         self.sidebar.setAccessibleName(self.titleLabel.text())
         self.sidebar.buttonClicked.connect(self._sidebarClicked)
+        self.sidebar.setMinimumWidth(170)
+        self.sidebar.setAutoFillBackground(True)
+        self.sidebar.setStyleSheet(
+            "QToolBar { background-color: palette(alternate-base);"
+            " border: none; border-right: 1px solid palette(mid); }"
+        )
 
         # Form
         self.mainForm = NScrollableForm(self)
         self.mainForm.setHelpTextStyle(SHARED.theme.helpText)
+        # Custom: 每页顶上一个主标题，行距拉开，标签靠右贴控件
+        self.mainForm.setRowSpacing(16)
+        self.mainForm.setLargeHeadings(True)
+        self.mainForm.setLabelAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
 
         # Buttons
         self.btnSave = SHARED.theme.getStandardButton(nwStandardButton.SAVE, self)
@@ -146,6 +171,9 @@ class GuiPreferences(NDialog):
         # Build Form
         self.buildForm()
 
+        # Custom: 按使用频率重排侧栏为四组
+        self._rebuildSidebar()
+
         # Populate Search
         self.searchCompleter = QCompleter(self.mainForm.labels, self)
         self.searchCompleter.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
@@ -159,6 +187,71 @@ class GuiPreferences(NDialog):
     def __del__(self) -> None:  # pragma: no cover
         """Class destructor."""
         logger.debug("Delete: GuiPreferences")
+
+    def _rebuildSidebar(self) -> None:
+        """Custom: 按使用频率重排侧栏为四组。
+
+        每个小节在表单里是独立一页，切换时只显示当前页，所以侧栏顺序
+        与表单内部顺序互不影响，重排侧栏不会改变任何设置项的归属。
+        原则是一项不删：novelWriter 本身就是小说工具，没有「作者用不到」
+        的项，只有用得勤不勤的区别。
+
+        做法是把构建阶段生成的侧栏项整批摘掉，再按新顺序用原按钮 id
+        重建。不搬动已有控件，因为 QToolBar.insertWidget 对栏内已有的
+        控件是再插一份，不是移动。
+        """
+        sidebar = self.sidebar
+        idOfButton: dict[str, int] = {}
+        for buttonId, button in sidebar._buttons.items():
+            idOfButton[button.text()] = buttonId
+
+        oldWidgets: list[QWidget] = []
+        for action in list(sidebar.actions()):
+            if action is sidebar._stretchAction:
+                continue
+            if (widget := action.defaultWidget()) is not None:
+                oldWidgets.append(widget)
+            sidebar.removeAction(action)
+
+        for widget in oldWidgets:
+            if widget in sidebar._buttons.values():
+                sidebar._group.removeButton(widget)  # type: ignore[arg-type]
+            widget.setParent(None)
+            widget.deleteLater()
+
+        sidebar._buttons.clear()
+
+        groups: list[tuple[str, list[str]]] = [
+            # Custom: 「外观与字数」提到第一组第一项。它是打开设置后最常改的
+            # 一项（字体、字号、主题），也是侧栏默认高亮的那一项——原来它
+            # 排在第二组，默认高亮落在第二项上，看着像没选中任何一项。
+            (self.tr("外观"), [
+                self.tr("外观与字数"),
+            ]),
+            (self.tr("写作"), [
+                self.tr("正文编辑"),
+                self.tr("标记与高亮"),
+                self.tr("替换与引述"),
+                self.tr("保存与计时"),
+            ]),
+            (self.tr("数据与备份"), [
+                self.tr("文档与项目"),
+                self.tr("备份"),
+            ]),
+            (self.tr("高级"), [
+                self.tr("高级"),
+            ]),
+        ]
+
+        for groupName, groupButtons in groups:
+            sidebar.addLabel(groupName)
+            for btnName in groupButtons:
+                if (buttonId := idOfButton.get(btnName)) is not None:
+                    sidebar.addButton(btnName, buttonId)
+
+        # 按钮是新建的，构建阶段设的选中态跟着旧按钮一起没了，这里补回来
+        if sidebar._buttons:
+            sidebar.setSelected(1)
 
     def buildForm(self) -> None:
         """Build the settings form."""
@@ -174,9 +267,6 @@ class GuiPreferences(NDialog):
         trEm = trUnit(nwStdUnit.EM)
         trSec = trUnit(nwStdUnit.SECONDS)
         trMin = trUnit(nwStdUnit.MINUTES)
-
-        # Label
-        self.sidebar.addLabel(self.tr("通用"))
 
         # Appearance
         # ==========
@@ -560,9 +650,6 @@ class GuiPreferences(NDialog):
             self.askBeforeBackup,
             self.tr("If off, backups will run in the background."),
         )
-
-        # Label
-        self.sidebar.addLabel(self.tr("写作"))
 
         # Text Flow
         # =========
@@ -1005,9 +1092,6 @@ class GuiPreferences(NDialog):
             button=self.btnDQuoteClose,
         )
 
-        # Label
-        self.sidebar.addLabel(self.tr("更多"))
-
         # 高级（原「特性」并入这里，Vim 只是其中一项）
         # ===========================================
 
@@ -1053,7 +1137,6 @@ class GuiPreferences(NDialog):
         self.mainForm.addRow(
             self.tr("全屏模式"),
             self.fullScreenShortcut,
-            self.tr("单击后按下想要的组合键即可设置；清空表示不设置快捷键。"),
         )
 
         # Custom: open documents at the top on double-click
@@ -1075,10 +1158,7 @@ class GuiPreferences(NDialog):
         self.mainForm.addRow(
             self.tr("显示“活动”列"),
             self.showActiveColumn,
-            self.tr(
-                "活动=这篇文档算不算正文：勾选后计入字数、进入大纲和索引、参与导出。"
-                "关闭后项目树隐藏这一列，右键菜单也不再出现“活动”相关项。"
-            ),
+            self.tr("关掉后树里不显示这列，右键也不再出现活动相关项。"),
         )
 
         self.showStatusColumn = NSwitch(self)
@@ -1086,10 +1166,7 @@ class GuiPreferences(NDialog):
         self.mainForm.addRow(
             self.tr("显示“状态”列"),
             self.showStatusColumn,
-            self.tr(
-                "状态=文档进度，小说类项目显示新建/备注/初稿/完成，笔记与大纲类项目显示重要度。"
-                "关闭后项目树隐藏这一列，右键菜单也不再出现“状态”相关项。"
-            ),
+            self.tr("关掉后树里不显示这列，右键也不再出现状态相关项。"),
         )
 
         # Custom: which side the document viewer (and its panel) sits on
@@ -1100,7 +1177,7 @@ class GuiPreferences(NDialog):
         self.mainForm.addRow(
             self.tr("设置文档查看器位置"),
             self.viewPaneSide,
-            self.tr("查看器和引用面板放在正文的哪一侧。项目树始终在最左边；保存后立即生效。"),
+            self.tr("查看器放左边还是右边，保存后生效。"),
         )
 
         # Custom: editor:viewer width ratio
@@ -1111,12 +1188,7 @@ class GuiPreferences(NDialog):
         self.mainForm.addRow(
             self.tr("编辑器与查看器宽度比"),
             self.viewPaneRatio,
-            self.tr(
-                "冒号前是正文编辑器，冒号后是查看器。1:1 是原版的两栏等宽；2:1 编辑器宽一倍。"
-                "与查看器在左在右无关。打开查看器、保存设置、缩放窗口都会按此比例排版；"
-                "手动拖过分隔条后，比例就不再强求，重开查看器或再保存一次设置即可恢复。"
-                "查看器有最小宽度，窗口很窄时它会顶住不再变窄。"
-            ),
+            self.tr("冒号前是编辑器，冒号后是查看器；拖过分隔条后以手动为准。"),
         )
 
         self.mainForm.finalise()

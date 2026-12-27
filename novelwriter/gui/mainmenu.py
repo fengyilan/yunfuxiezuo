@@ -280,23 +280,23 @@ class GuiMainMenu(QMenuBar):
         self.docuMenu = qtAddMenu(self, self.tr("文档(&D)"))
 
         # 文档 > 新建 / 打开项目
-        self.aOpenProject = qtAddAction(self.docuMenu, self.tr("新建 / 打开项目"))
+        self.aOpenProject = qtAddAction(self.docuMenu, self.tr("新建 / 打开小说"))
         self.aOpenProject.setShortcut("Ctrl+Shift+O")
         self.aOpenProject.triggered.connect(self.mainGui.showWelcomeDialog)
 
         # 文档 > 保存项目
-        self.aSaveProject = qtAddAction(self.docuMenu, self.tr("保存项目"))
+        self.aSaveProject = qtAddAction(self.docuMenu, self.tr("保存小说"))
         self.aSaveProject.setShortcut("Ctrl+Shift+S")
         self.aSaveProject.triggered.connect(qtWeakLambda(self.mainGui.saveProject))
         self.mainGui.addAction(self.aSaveProject)
 
         # 文档 > 关闭项目
-        self.aCloseProject = qtAddAction(self.docuMenu, self.tr("关闭项目"))
+        self.aCloseProject = qtAddAction(self.docuMenu, self.tr("关闭小说"))
         self.aCloseProject.setShortcut("Ctrl+Shift+W")
         self.aCloseProject.triggered.connect(qtWeakLambda(self.mainGui.closeProject, False))
 
         # 文档 > 项目设置
-        self.aProjectSettings = qtAddAction(self.docuMenu, self.tr("项目设置"))
+        self.aProjectSettings = qtAddAction(self.docuMenu, self.tr("小说设置"))
         self.aProjectSettings.setShortcut("Ctrl+Shift+,")
         self.aProjectSettings.triggered.connect(self.mainGui.showProjectSettingsDialog)
 
@@ -1108,7 +1108,7 @@ class GuiMainMenu(QMenuBar):
         self.toolsMenu.addSeparator()
 
         # 工具 > 备份项目
-        self.aBackupProject = qtAddAction(self.toolsMenu, self.tr("备份项目"))
+        self.aBackupProject = qtAddAction(self.toolsMenu, self.tr("备份小说"))
         self.aBackupProject.triggered.connect(qtLambda(SHARED.project.backupProject, True))
 
         # 工具 > 导出成稿

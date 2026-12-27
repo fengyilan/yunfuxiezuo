@@ -50,9 +50,9 @@ __license__    = "GPLv3"
 __author__     = "Veronica Berglyd Olsen"
 __maintainer__ = "Veronica Berglyd Olsen"
 __email__      = "code@vkbo.net"
-__version__    = "0.1.0"
+__version__    = "0.2.0"
 __hexversion__ = "0x260300f0"  # 项目兼容标识，故意不跟随 __version__；改小会让旧项目触发"更新版本"警告
-__date__       = "2026-12-26"
+__date__       = "2026-12-27"
 __status__     = "Alpha"
 __domain__     = "novelwriter.io"
 # fmt: on

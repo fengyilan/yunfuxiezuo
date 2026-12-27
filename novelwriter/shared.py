@@ -327,7 +327,7 @@ class SharedData(QObject):
 
     def getProjectPath(self, parent: QWidget, path: str | Path | None = None, allowZip: bool = False) -> Path | None:
         """Open the file dialog and select a novelWriter project file."""
-        label = "云桴写作项目文件或压缩包" if allowZip else "云桴写作项目文件"
+        label = "云桴写作小说文件或压缩包" if allowZip else "云桴写作小说文件"
         ext = f"{nwFiles.PROJ_FILE} *.zip" if allowZip else nwFiles.PROJ_FILE
         fFilter = formatFileFilter([(label, ext), "*"])
         selected, _ = QFileDialog.getOpenFileName(parent, self.tr("Open Project"), str(path or ""), filter=fFilter)

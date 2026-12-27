@@ -416,6 +416,26 @@ class ProjectBuilder:
                     aDoc = project.storage.getDocument(aHandle)
                     aDoc.writeDocument(f"# {noteTitles[newRoot]}\n\n@tag: {ntTag}\n\n%Short: {trNoteDesc}\n\n")
 
+        # Custom: 2026-12-27 船长要求新建小说至少随书挂三份用户指南。
+        # 名字与「帮助」菜单前三项一字不差：云桴写作介绍／快速上手／隐私与保护。
+        # 第四份「使用说明」要从 manual.pdf 转文本，船长说先不挂，下一版再补。
+        # 内容直接取随包 md（text/*.md），不在这里另写一份，避免两处文案走散。
+        hGuideRoot = project.newRoot(nwItemClass.CUSTOM)
+        if hGuideRoot and (gRoot := project.tree[hGuideRoot]):
+            gRoot.setName(self.tr("使用说明"))
+            for gTitle, gAsset in (
+                ("云桴写作介绍", "text/welcome_zh.md"),
+                ("快速上手", "text/quickstart_zh.md"),
+                ("隐私与保护", "text/privacy_zh.md"),
+            ):
+                gPath = CONFIG.assetPath(gAsset)
+                if not safeIsFile(gPath):
+                    logger.warning("Missing guide asset: %s", gAsset)
+                    continue
+                if gHandle := project.newFile(gTitle, hGuideRoot):
+                    gDoc = project.storage.getDocument(gHandle)
+                    gDoc.writeDocument(gPath.read_text(encoding="utf-8"))
+
         # Also add the archive and trash folders
         project.newRoot(nwItemClass.ARCHIVE)
         _ = project.tree.trash  # Triggers the creation of Trash
