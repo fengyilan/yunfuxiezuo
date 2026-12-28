@@ -25,7 +25,7 @@ from __future__ import annotations
 import logging
 
 from enum import Enum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 from PyQt6.QtCore import QModelIndex, Qt, pyqtSignal, pyqtSlot
 from PyQt6.QtWidgets import (
@@ -39,9 +39,9 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from novelwriter import SHARED
+from novelwriter import CONFIG, SHARED
 from novelwriter.common import checkInt, qtAddAction
-from novelwriter.constants import nwLabels, nwLists, nwStyles, trConst
+from novelwriter.constants import nwKeyWords, nwLabels, nwLists, nwStyles, trConst
 from novelwriter.enum import nwChange, nwDocMode, nwItemClass
 from novelwriter.extensions.modified import NFlatIconButton
 from novelwriter.extensions.tabwidget import NTabWidget
@@ -252,8 +252,18 @@ class _ViewPanelBackRefs(QTreeWidget):
     C_EDIT = 1
     C_VIEW = 2
     C_TITLE = 3
+    C_MODE = 4
 
     D_HANDLE = QtUserRole
+
+    # 引用键 → 这一章里的关系，按此顺序拼进「出现方式」列。
+    # 卡只有一种（人物卡），出场 / 视角 / 焦点 / 提及是它在这一章被引用的方式。
+    REF_MODES: ClassVar[list[tuple[str, str]]] = [
+        (nwKeyWords.CHAR_KEY, "出场"),
+        (nwKeyWords.POV_KEY, "视角"),
+        (nwKeyWords.FOCUS_KEY, "焦点"),
+        (nwKeyWords.MENTION_KEY, "提及"),
+    ]
 
     def __init__(self, parent: GuiDocViewerPanel) -> None:
         super().__init__(parent=parent)
@@ -264,7 +274,23 @@ class _ViewPanelBackRefs(QTreeWidget):
         iPx = SHARED.theme.baseIconHeight
         iSz = SHARED.theme.baseIconSize
 
-        self.setHeaderLabels([self.tr("Document"), "", "", self.tr("First Heading")])
+        # Custom: the first column aggregates 「卷 › 章」 paths (see the
+        # path[:2] join further down), not document names, so the header must
+        # not reuse tr("Document") — that would also rename every legitimate
+        # "document" elsewhere (outline, project tree tooltips). Pick the word
+        # by interface language instead. The mode column used to be hardcoded
+        # Chinese, so it gets the same treatment to keep English UI clean.
+        isZh = CONFIG.guiLocale.lower().startswith("zh")
+        sSection = "章节" if isZh else "Section"
+        sMode = "出现方式" if isZh else "Appearance"
+
+        self.setHeaderLabels([
+            sSection,
+            "",
+            "",
+            self.tr("First Heading"),
+            sMode,
+        ])
         self.setIndentation(0)
         self.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.setIconSize(iSz)
@@ -278,6 +304,7 @@ class _ViewPanelBackRefs(QTreeWidget):
             header.setSectionResizeMode(self.C_EDIT, QtHeaderFixed)
             header.setSectionResizeMode(self.C_VIEW, QtHeaderFixed)
             header.setSectionResizeMode(self.C_TITLE, QtHeaderToContents)
+            header.setSectionResizeMode(self.C_MODE, QtHeaderToContents)
             header.resizeSection(self.C_EDIT, iPx + 6)
             header.resizeSection(self.C_VIEW, iPx + 6)
             header.setSectionsMovable(False)
@@ -309,17 +336,70 @@ class _ViewPanelBackRefs(QTreeWidget):
     def refreshContent(self, dHandle: str | None) -> None:
         """Update the content."""
         self.clearContent()
-        if dHandle:
-            refs = SHARED.project.index.getBackReferenceList(dHandle)
-            for tHandle, (sTitle, hItem) in refs.items():
-                self._setTreeItemValues(tHandle, sTitle, hItem)
+        if not dHandle:
+            return
+
+        index = SHARED.project.index
+        tTags = index.getDocumentTags(dHandle)
+        if not tTags:
+            logger.debug("BackRefs: card '%s' has no tags", dHandle)
+            return
+
+        tSet = {t.lower() for t in tTags}
+
+        # 卡本身只有一种（人物卡）。这一章以什么方式引用它，就记什么：
+        # 在场 / 视角 / 焦点 / 提及。同一章可同时命中多个，全部保留。
+        # 索引里 references 的结构是 {标签: {引用键, ...}}。
+        hits: dict[str, list] = {}
+        for aHandle, sTitle, hItem in index.iterAllHeaders():
+            if aHandle == dHandle:
+                continue
+            rKeys: set[str] = set()
+            for rTag, rModes in hItem.references.items():
+                if rTag in tSet:
+                    rKeys.update(rModes)
+            modes = {mLbl for kKey, mLbl in self.REF_MODES if kKey in rKeys}
+            if not modes:
+                continue
+            if aHandle in hits:
+                hits[aHandle][2].update(modes)
+            else:
+                hits[aHandle] = ["" if sTitle == "T0000" else sTitle, hItem, modes]
+
+        logger.debug("BackRefs: card '%s' tags=%s hits=%d", dHandle, tTags, len(hits))
+        if not hits:
+            return
+
+        tree = SHARED.project.tree
+        order = {h: i for i, h in enumerate(tree.allDocs())}
+
+        # 按「卷 › 章」聚合：同一章里多个场景引用该标签，只出一行。
+        # 顺序按项目树 allDocs() 的位置，不按索引遍历顺序。
+        groups: dict[tuple[str, ...], list] = {}
+        for tHandle, (sTitle, hItem, modes) in hits.items():
+            path = list(reversed(tree.itemPath(tHandle, withName=True)))
+            shown = path[:2]
+            key = tuple(handle for handle, _ in shown) or (tHandle,)
+            tLabel = " › ".join(name for _, name in shown) or tHandle
+            pos = order.get(tHandle, 10**6)
+            if key not in groups:
+                groups[key] = [pos, tHandle, sTitle, hItem, tLabel, set(modes)]
+            else:
+                cGroup = groups[key]
+                cGroup[5].update(modes)
+                if pos < cGroup[0]:
+                    cGroup[0], cGroup[1], cGroup[2], cGroup[3] = pos, tHandle, sTitle, hItem
+
+        for _, tHandle, sTitle, hItem, tLabel, modes in sorted(groups.values(), key=lambda g: g[0]):
+            mText = "、".join(mLbl for _, mLbl in self.REF_MODES if mLbl in modes)
+            self._setTreeItemValues(tHandle, sTitle, hItem, tLabel, mText)
 
     def refreshDocument(self, tHandle: str) -> None:
         """Refresh document meta data."""
         if iItem := SHARED.project.index.getItemData(tHandle):
             for sTitle, hItem in iItem.items():
                 if f"{tHandle}:{sTitle}" in self._treeMap:
-                    self._setTreeItemValues(tHandle, sTitle, hItem)
+                    self._setTreeItemValues(tHandle, sTitle, hItem, onlyUpdate=True)
 
     ##
     #  Private Slots
@@ -345,23 +425,38 @@ class _ViewPanelBackRefs(QTreeWidget):
     #  Internal Functions
     ##
 
-    def _setTreeItemValues(self, tHandle: str, sTitle: str, hItem: IndexHeading) -> None:
+    def _setTreeItemValues(
+        self,
+        tHandle: str,
+        sTitle: str,
+        hItem: IndexHeading,
+        label: str = "",
+        mode: str | None = None,
+        onlyUpdate: bool = False,
+    ) -> None:
         """Add or update a tree item."""
+        tKey = f"{tHandle}:{sTitle}"
+        if onlyUpdate and tKey not in self._treeMap:
+            return
+
         if nwItem := SHARED.project.tree[tHandle]:
             iLevel = nwStyles.H_LEVEL.get(hItem.level, 0) if nwItem.isDocumentLayout() else 5
             hDec = SHARED.theme.getHeaderDecorationNarrow(iLevel)
 
-            tKey = f"{tHandle}:{sTitle}"
             trItem = self._treeMap[tKey] if tKey in self._treeMap else QTreeWidgetItem()
 
+            sLabel = label or nwItem.itemName
             trItem.setIcon(self.C_DOC, nwItem.getMainIcon())
-            trItem.setText(self.C_DOC, nwItem.itemName)
-            trItem.setToolTip(self.C_DOC, nwItem.itemName)
+            trItem.setText(self.C_DOC, sLabel)
+            trItem.setToolTip(self.C_DOC, sLabel)
             trItem.setIcon(self.C_EDIT, self._editIcon)
             trItem.setIcon(self.C_VIEW, self._viewIcon)
             trItem.setData(self.C_TITLE, QtDecorationRole, hDec)
             trItem.setText(self.C_TITLE, hItem.title)
             trItem.setToolTip(self.C_TITLE, hItem.title)
+            if mode is not None:
+                trItem.setText(self.C_MODE, mode)
+                trItem.setToolTip(self.C_MODE, mode)
             trItem.setData(self.C_DATA, self.D_HANDLE, tHandle)
 
             if tKey not in self._treeMap:

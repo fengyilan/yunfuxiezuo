@@ -285,13 +285,13 @@ class NWProject:
             if not (rHandle := self._tree.findRoot(itemClass)):
                 rHandle = self.newRoot(itemClass)
             if rHandle and (tHandle := self.newFile(tag.title(), rHandle)):
-                # Custom: a card is written as a level two heading with the
-                # @tag line right under it, no blank line in between. A card
-                # sits below a part in the outline, so level one made the
-                # title shout in the viewer, and the blank line pushed the
-                # tag away from the heading it registers on.
+                # Custom: a card is written as a level two heading, with one
+                # blank line between the heading and its @tag line so the card
+                # reads like the sample project's cards. A card sits below a
+                # part in the outline, so level two keeps the title from
+                # shouting in the viewer.
                 self.writeNewFile(
-                    tHandle, 2, False, f"## {tag.title()}\n@tag: {tag}\n\n", addHeading=False
+                    tHandle, 2, False, f"## {tag.title()}\n\n@tag: {tag}\n\n", addHeading=False
                 )
                 self._tree.refreshItems([tHandle])
 

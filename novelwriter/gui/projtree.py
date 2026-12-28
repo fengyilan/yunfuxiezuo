@@ -740,14 +740,14 @@ class GuiProjectTree(RowBandMixin, QTreeView):
                                 # The label is copied as the author typed it:
                                 # the machine cannot tell which part of
                                 # "李四的书" is the name, and cutting it wrong
-                                # is worse than not cutting it. Level two
-                                # with the tag right under the heading, same
-                                # shape as createNewNote writes.
+                                # is worse than not cutting it. Level two with
+                                # a blank line before the tag, same shape as
+                                # createNewNote writes.
                                 SHARED.project.writeNewFile(
                                     tHandle,
                                     2,
                                     False,
-                                    f"## {newLabel}\n@tag: {newLabel}\n\n",
+                                    f"## {newLabel}\n\n@tag: {newLabel}\n\n",
                                     addHeading=False,
                                 )
                             elif hLevel > 0:

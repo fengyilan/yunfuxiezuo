@@ -32,12 +32,14 @@ from PyQt6.QtWidgets import (
     QCompleter,
     QDialogButtonBox,
     QFileDialog,
+    QFrame,
     QHBoxLayout,
     QKeySequenceEdit,
     QLabel,
     QLineEdit,
     QMenu,
     QPushButton,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -81,18 +83,27 @@ class GuiPreferences(NDialog):
         self.setObjectName("GuiPreferences")
         self.setWindowTitle(self.tr("Preferences"))
         # Custom: 最小尺寸按实测定。宽度 700 够（侧栏 170 + 表单 500，无横向
-        # 滚动条）；高度 620 是「四组十二行在侧栏里不溢出」的硬下限——实测
-        # 620 时栏高 536、十二行用掉 534，缩到 470 时栏高只剩 386，「高级」
-        # 两条会被 QToolBar 收进底部的扩展箭头里。
-        self.setMinimumSize(700, 620)
+        # 滚动条）；620 是「四组十二行在侧栏里不溢出」的下限——实测 620 时
+        # 栏高 536、十二行用掉 534。
+        # Custom: 但小屏加高缩放装不下 620（150% 下 1366×768 的逻辑尺寸是
+        # 911×512，可用高 480 上下），硬顶会把窗口整条顶出屏幕，「保存／
+        # 取消」点不到。所以下限按当前屏幕可用高度夹一次，屏幕装不下时以
+        # 屏幕为准——侧栏外裹了滚动区，矮下去也能滚到「高级」。
+        minW, minH = 700, 620
         # Custom: 配置里存的是上次的窗口尺寸，可能是大屏上拖出来的。换到
         # 小屏后原尺寸会把窗口撑得比屏幕还大，所以按当前屏幕可用区夹一次。
         winW, winH = CONFIG.prefsWinSize
         if (qScreen := self.screen()) is not None:  # pragma: no branch
             avail = qScreen.availableGeometry()
-            winW = min(winW, int(avail.width() * 0.92))
-            winH = min(winH, int(avail.height() * 0.92))
-        self.resize(max(winW, 700), max(winH, 620))
+            # 留出标题栏与任务栏余量，按可用区的 92% 取上限
+            maxW = int(avail.width() * 0.92)
+            maxH = int(avail.height() * 0.92)
+            minW = min(minW, maxW)
+            minH = min(minH, maxH)
+            winW = min(winW, maxW)
+            winH = min(winH, maxH)
+        self.setMinimumSize(minW, minH)
+        self.resize(max(winW, minW), max(winH, minH))
 
         # Title
         self.titleLabel = NColorLabel(
@@ -123,8 +134,27 @@ class GuiPreferences(NDialog):
         self.sidebar.setMinimumWidth(170)
         self.sidebar.setAutoFillBackground(True)
         self.sidebar.setStyleSheet(
-            "QToolBar { background-color: palette(alternate-base);"
-            " border: none; border-right: 1px solid palette(mid); }"
+            "QToolBar { background-color: palette(alternate-base); border: none; }"
+        )
+
+        # Custom: 矮窗口（小屏加高缩放）时十二行排不满，QToolBar 会把多出来
+        # 的项收进底部扩展箭头，点不到。外裹一层滚动区：栏本身保持内容高度，
+        # 窗口不够高就出竖向滚动条，滚轮或拖条都能到「高级」。
+        self.sidebarScroll = QScrollArea(self)
+        self.sidebarScroll.setWidget(self.sidebar)
+        self.sidebarScroll.setWidgetResizable(True)
+        self.sidebarScroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.sidebarScroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.sidebarScroll.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+        self.sidebarScroll.setMinimumWidth(170)
+        self.sidebarScroll.viewport().setAutoFillBackground(False)
+        self.sidebarScroll.setStyleSheet(
+            "QScrollArea { background-color: palette(alternate-base); border: none;"
+            " border-right: 1px solid palette(mid); }"
         )
 
         # Form
@@ -155,7 +185,7 @@ class GuiPreferences(NDialog):
         self.searchBox.addWidget(self.searchText, 1)
 
         self.mainBox = QHBoxLayout()
-        self.mainBox.addWidget(self.sidebar)
+        self.mainBox.addWidget(self.sidebarScroll)
         self.mainBox.addWidget(self.mainForm)
         self.mainBox.setContentsMargins(0, 0, 0, 0)
 
@@ -173,6 +203,7 @@ class GuiPreferences(NDialog):
 
         # Custom: 按使用频率重排侧栏为四组
         self._rebuildSidebar()
+        self._fitSidebarHeight()
 
         # Populate Search
         self.searchCompleter = QCompleter(self.mainForm.labels, self)
@@ -187,6 +218,18 @@ class GuiPreferences(NDialog):
     def __del__(self) -> None:  # pragma: no cover
         """Class destructor."""
         logger.debug("Delete: GuiPreferences")
+
+    def _fitSidebarHeight(self) -> None:
+        """Custom: 把侧栏锁在内容的自然高度与宽度上。
+
+        侧栏是 QToolBar，放进滚动区后如果允许被压，它会把放不下的项收进
+        底部扩展箭头；锁住最小高度，压不下时由滚动区出滚动条，四组十二项
+        始终点得到。宽度方向则相反：QScrollArea 的水平 sizePolicy 是
+        Expanding，会跟表单平分窗口宽度（0.3.0 首包侧栏一度占到 44%），
+        所以锁在栏的自然宽度上，与改前一致。
+        """
+        self.sidebar.setMinimumHeight(self.sidebar.sizeHint().height())
+        self.sidebarScroll.setFixedWidth(max(170, self.sidebar.sizeHint().width()))
 
     def _rebuildSidebar(self) -> None:
         """Custom: 按使用频率重排侧栏为四组。

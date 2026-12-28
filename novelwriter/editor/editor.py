@@ -448,6 +448,12 @@ class GuiDocEditor(QTextEdit):
         self._timerDoc.setInterval(5000)
         self._docCounter = WordCounterDispatcher(self, self._updateDocCounts)
 
+        # Custom: 编辑过程中的索引扫描，让新写的 @标签立刻能被解析
+        self._timerIndex = QTimer(self)
+        self._timerIndex.timeout.connect(self._runIndexScan)
+        self._timerIndex.setSingleShot(True)
+        self._timerIndex.setInterval(1200)
+
         # Set Up Selection Word Counter
         self._timerSel = QTimer(self)
         self._timerSel.timeout.connect(self._runSelCounter)
@@ -2037,6 +2043,9 @@ class GuiDocEditor(QTextEdit):
         if not self._timerDoc.isActive():
             self._timerDoc.start()
 
+        if getattr(self, "_timerIndex", None) is not None and not self._timerIndex.isActive():
+            self._timerIndex.start()
+
         if SHARED.project.data.spellCheck or CONFIG.showMultiSpaces:
             # Flag the affected blocks for the debounced spell/format check
             block = self._qDocument.findBlock(pos)
@@ -2531,6 +2540,17 @@ class GuiDocEditor(QTextEdit):
 
             if self._docChanged:
                 self.docTextChanged.emit(self._docHandle, self._lastEdit)
+
+    @pyqtSlot()
+    def _runIndexScan(self) -> None:
+        """Custom: 把编辑中尚未保存的正文扫进索引。
+
+        上游只在保存文档时更新索引，导致新写的 @标签在编辑器里一直是
+        未解析状态，要点一次保存才认。这里在停止输入后补扫一次，标签、
+        关键词和引用清单立刻生效。
+        """
+        if self._docHandle and self._docChanged:
+            SHARED.project.index.scanText(self._docHandle, self.getText())
 
     @pyqtSlot()
     def _removeBlankLines(self) -> None:

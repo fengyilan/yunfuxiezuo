@@ -415,8 +415,9 @@ class Index:
                     pTitle = cTitle
 
             elif line.startswith("@"):
-                if cTitle != TT_NONE:
-                    self._indexKeyword(tHandle, line, cTitle, nwItem.itemClass, tags)
+                # 无标题文档：引用挂到文档级占位标题 T0000 上，否则整行被丢弃
+                sRefTitle = cTitle if cTitle != TT_NONE else TT_NONE
+                self._indexKeyword(tHandle, line, sRefTitle, nwItem.itemClass, tags)
 
             elif line.startswith("%"):
                 cStyle, cKey, cText, _, _ = processComment(line)
@@ -681,6 +682,10 @@ class Index:
             hRefs = [k for k, v in hItem.references.items() if keyClass in v]
             return [self._tagsIndex.tagDisplay(k) for k in hRefs]
         return []
+
+    def iterAllHeaders(self):
+        """Iterate through all items and headings in the index."""
+        return self._itemIndex.iterAllHeaders()
 
     def getBackReferenceList(self, tHandle: str) -> dict[str, tuple[str, IndexHeading]]:
         """Build a dict of files referring back to our file."""

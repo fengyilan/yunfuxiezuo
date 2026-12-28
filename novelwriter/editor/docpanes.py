@@ -125,7 +125,7 @@ class GuiDocPanes(QWidget):
         self.docEditor.requestNextDocument.connect(self.openNextDocument)
 
         self.docViewer.closeDocumentRequest.connect(self.closeDocViewer)
-        self.docViewer.documentLoaded.connect(self.docViewerPanel.updateHandle)
+        self.docViewer.documentLoaded.connect(self._cardLoaded)
         self.docViewer.loadDocumentTagRequest.connect(self._followTag)
         self.docViewer.openDocumentRequest.connect(self.openDocumentInMode)
         self.docViewer.reloadDocumentRequest.connect(self._reloadViewer)
@@ -579,6 +579,18 @@ class GuiDocPanes(QWidget):
             )
         else:
             self.openDocumentInMode(tHandle, mode, sTitle, True)
+
+    @pyqtSlot(str)
+    def _cardLoaded(self, tHandle: str) -> None:
+        """Update the viewer panel after a card is loaded.
+
+        Unsaved editor text is scanned into the index first, so the
+        reference list does not depend on the document having been
+        saved. The text is only scanned, not written to disk.
+        """
+        if (eHandle := self.docEditor.docHandle) and self.docEditor.docChanged:
+            SHARED.project.index.scanText(eHandle, self.docEditor.getText())
+        self.docViewerPanel.updateHandle(tHandle)
 
     @pyqtSlot()
     def _reloadViewer(self) -> None:

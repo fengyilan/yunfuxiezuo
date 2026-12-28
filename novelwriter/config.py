@@ -163,8 +163,8 @@ class _NwNameTranslator(QTranslator):
 # Config uses __slots__, so keep the wrapper reference at module level.
 _NW_NAME_STATE: dict = {"translator": None}
 
-DEF_GUI_DARK = "default_dark"
-DEF_GUI_LIGHT = "default_light"
+DEF_GUI_DARK = "yunfu"
+DEF_GUI_LIGHT = "yunfu_light"
 DEF_ICONS = "fluentui_regular"
 DEF_TREECOL = "theme"
 

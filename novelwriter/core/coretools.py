@@ -414,7 +414,11 @@ class ProjectBuilder:
                     aHandle = project.newFile(noteTitles[newRoot], rHandle)
                     ntTag = simplified(noteTitles[newRoot]).replace(" ", "")
                     aDoc = project.storage.getDocument(aHandle)
-                    aDoc.writeDocument(f"# {noteTitles[newRoot]}\n\n@tag: {ntTag}\n\n%Short: {trNoteDesc}\n\n")
+                    # Custom: 自动建的示例卡与手工建的卡同一形状——二级标题、
+                    # 标题与 @tag 之间一个空行（2026-12-28 船长统一口径）。
+                    aDoc.writeDocument(
+                        f"## {noteTitles[newRoot]}\n\n@tag: {ntTag}\n\n%Short: {trNoteDesc}\n\n"
+                    )
 
         # Custom: 2026-12-27 船长要求新建小说至少随书挂三份用户指南。
         # 名字与「帮助」菜单前三项一字不差：云桴写作介绍／快速上手／隐私与保护。
