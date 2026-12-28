@@ -2,7 +2,7 @@
 name   = "Default Light Theme"
 mode   = "light"
 author = "Veronica Berglyd Olsen"
-credit = "novelWriter 原版 Default Light"
+credit = "Veronica Berglyd Olsen"
 url    = "https://github.com/saga-soft/novelWriter"
 
 [Base]

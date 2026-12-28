@@ -3,12 +3,31 @@ name   = "Solarized Dark"
 mode   = "dark"
 author = "nullbasis and Veronica Berglyd Olsen"
 credit = "Ethan Schoonover"
-url    = "https://github.com/saga-soft/novelWriter"
+url    = "https://ethanschoonover.com/solarized/"
+
+##
+# base03:  #002b36
+# base02:  #073642
+# base01:  #586e75
+# base00:  #657b83
+# base0:   #839496
+# base1:   #93a1a1
+# base2:   #eee8d5
+# base3:   #fdf6e3
+# yellow:  #b58900
+# orange:  #cb4b16
+# red:     #dc322f
+# magenta: #d33682
+# violet:  #6c71c4
+# blue:    #268bd2
+# cyan:    #2aa198
+# green:   #859900
+##
 
 [Base]
-base    = "#002b35"
-default = "#accccb"
-faded   = "#586e75"
+base    = "#002b36"
+default = "#fdf6e3"
+faded   = "#eee8d5"
 red     = "#dc322f"
 orange  = "#cb4b16"
 yellow  = "#b58900"
@@ -18,8 +37,8 @@ blue    = "#268bd2"
 purple  = "#6c71c4"
 
 [Project]
-root     = "blue"
-folder   = "yellow"
+root     = "cyan"
+folder   = "cyan"
 file     = "default"
 title    = "green"
 chapter  = "red"
@@ -51,51 +70,51 @@ warning   = "orange"
 error     = "red"
 
 [Palette]
-window          = "#00212b"
+window          = "#073642"
 windowText      = "default"
 base            = "base"
-alternateBase   = "#073642"
+alternateBase   = "base:L150"
 text            = "default"
-tooltipBase     = "#073642"
-tooltipText     = "#accccb"
-button          = "#0a3e4a"
+tooltipBase     = "yellow:L150"
+tooltipText     = "#002b36"
+button          = "base"
 buttonText      = "default"
 brightText      = "base"
-highlight       = "#347a86"
-highlightedText = "#accccb"
+highlight       = "cyan"
+highlightedText = "default"
 link            = "blue"
 linkVisited     = "blue"
-accent          = "#347a86"
+accent          = "cyan"
+
 [GUI]
-helpText     = "#7a939a"
+helpText     = "cyan"
 fadedText    = "faded"
 errorText    = "red"
-accentText   = "#b3d5db"
-activeButton = "#347a8666"
-activeBase   = "#0a3e4a"
-searchMatch  = "orange:96"
+accentText   = "cyan"
+activeButton = "cyan:96"
+activeBase   = "base:L175"
+searchMatch  = "yellow:128"
 
 [Syntax]
 background     = "base"
 text           = "default"
-line           = "default:32"
+line           = "#073642"
 link           = "blue"
-headerText     = "cyan"
-headerTag      = "cyan:L135"
-emphasis       = "orange"
-whitespace     = "orange:64"
-dialog         = "blue"
+headerText     = "blue"
+headerTag      = "#657b83"
+emphasis       = "blue"
+whitespace     = "blue:64"
+dialog         = "cyan"
 altDialog      = "red"
-note           = "yellow:D125"
-hidden         = "faded"
+note           = "cyan:D125"
+hidden         = "default:L200"
 shortcode      = "blue"
-keyword        = "red"
-tag            = "green"
-value          = "green"
-optional       = "blue"
+keyword        = "green"
+tag            = "yellow"
+value          = "orange"
+optional       = "cyan:D125"
 spellCheckLine = "red"
-errorLine      = "green"
+errorLine      = "red"
 replaceTag     = "green"
-modifier       = "blue"
-textHighlight  = "yellow:72"
-
+modifier       = "yellow"
+textHighlight  = "yellow:128"
