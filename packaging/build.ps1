@@ -53,7 +53,7 @@ $work = Join-Path $Build 'work'
 $relVer = $Version
 $initPy = Join-Path $Repo 'novelwriter\__init__.py'
 $origInit = Get-Content -LiteralPath $initPy -Raw -Encoding UTF8
-$patched = $origInit -replace '__version__(\s*)= "0\.1\.\d+"', "__version__`$1= `"$relVer`""
+$patched = $origInit -replace '__version__(\s*)= "[\d.]+"', "__version__`$1= `"$relVer`""
 Set-Content -LiteralPath $initPy -Value $patched -NoNewline -Encoding UTF8
 "发布号注入: $relVer"
 
