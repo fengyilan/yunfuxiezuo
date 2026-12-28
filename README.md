@@ -10,7 +10,7 @@
 
 ## 这是什么
 
-云桴写作是在 [novelWriter](https://github.com/vkbo/novelWriter) 基础上做的中文定制版。novelWriter 是挪威开发者 Veronica Berglyd Olsen 写的开源写作软件，用纯文本存稿，一部小说就是一个文件夹。
+云桴写作是在 [novelWriter](https://github.com/vkbo/novelWriter) 基础上做的一个小说作者工具。novelWriter 是挪威开发者 Veronica Berglyd Olsen 写的开源写作软件，用纯文本存稿，一部小说就是一个文件夹。
 
 我们做的是把它改成中文作者用着顺手的样子：完整中文界面、分页式设置、按作者习惯重排的菜单，人物与地点用独立文档管理、正文里按名字引用。
 
@@ -71,6 +71,7 @@ python novelWriter.pyw
 
 - **产品经理**：冯逸岚
 - **当前工程**：锚（豆包 AI，架构师，负责架构设计与代码排查）、帆（豆包 AI，工程师，负责编码与打包）
+- **前哨瞭望**：望（Deepseekharness）
 - **早期工程**：WorkBuddy 编码
 
 ## 反馈
