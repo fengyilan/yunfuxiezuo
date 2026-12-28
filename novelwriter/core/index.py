@@ -542,7 +542,25 @@ class Index:
         if line[0] != "@":
             return False, tBits, tPos
 
-        cKey, _, cVals = line.partition(":")
+        # Custom: a Chinese author types ： after a keyword without thinking
+        # about it, and with the input method in Chinese mode that is what
+        # comes out — just like ， and 、 in the values below. Split on
+        # whichever colon comes first, and only the first one: a value may
+        # hold a full width colon of its own (``@tag: 许有年：主角``). Both
+        # characters are a single code point, so the positions collected
+        # below stay valid either way.
+        iSep = -1
+        for sSep in (":", "："):
+            iFound = line.find(sSep)
+            if iFound >= 0 and (iSep < 0 or iFound < iSep):
+                iSep = iFound
+        if iSep >= 0:
+            cKey = line[:iSep]
+            cVals = line[iSep + 1 :]
+        else:
+            cKey = line
+            cVals = ""
+
         sKey = cKey.strip()
         if sKey == "@":
             return False, tBits, tPos

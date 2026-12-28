@@ -21,6 +21,12 @@ param(
     # 只写进包内 meta.toml 的 type 字段，供「版本说明」显示；不影响版本号。
     [ValidateSet('dev', 'test', 'stable')]
     [string]$Kind = 'test',
+    # 主题口径（船长 2026-12-27 定）：
+    #   release 对外发布包，只带白名单 12 套（默认）
+    #   full    自用与测试包，源码里有多少带多少（现为 101 套）
+    # 同一个脚本切，不靠手工往产物目录里复制。
+    [ValidateSet('release', 'full')]
+    [string]$Themes = 'release',
     # 产物目录，故意与自用运行目录 D:\yunfuxiezuo 分开：
     # 若两者共用同一目录，打一次包就把自用档的版本号冲成别的号。
     # 打测试版用 -Target D:\yunfuxiezuo-release-0.1.1，别往 -release 上盖。
@@ -155,31 +161,41 @@ if (Test-Path -LiteralPath $ico) {
     Copy-Item -LiteralPath $ico -Destination (Join-Path $Target '云桴写作.ico') -Force
 }
 
-# 对外发布只带 12 套主题（船长 2026-12-26 定，清单见 _share\对外主题白名单-12套.md）。
-# dev 源码与自用目录仍全带 101 套，这里只裁 $Target 这个产物，不动源码。
-# 白名单 = 6 浅 + 6 深，含两套云桴自制主题，且必须含两个官方默认：程序找不到主题时回退要用。
-$keepThemes = @(
-    'yunfu_light.toml', 'yunfu.toml',
-    'default_light.toml', 'default_dark.toml',
-    'otium_light.toml', 'chalky_soil.toml', 'grey_light.toml', 'primer_light.toml',
-    'nord.toml', 'tomorrow_night.toml', 'catppuccin_mocha.toml', 'waterlily_dark.toml'
-)
+# 主题口径由 -Themes 决定（船长 2026-12-27 定，白名单 2026-12-28 定为 13 套）：
+#   release（默认）对外发布只带 13 套，清单见 _share\对外主题白名单-13套-20261228.md
+#   full           自用与测试包带全量，源码里有几套带几套
+# 两种情况都只裁 $Target 这个产物，不动源码。
 $themeDir = Join-Path $Target '_internal\assets\themes'
 if (-not (Test-Path -LiteralPath $themeDir)) {
     throw "产物里找不到主题目录: $themeDir"
 }
-$missing = @($keepThemes | Where-Object { -not (Test-Path -LiteralPath (Join-Path $themeDir $_)) })
-if ($missing.Count -gt 0) {
-    throw "白名单主题在产物里缺失: $($missing -join ', ')"
-}
-$cut = 0
-Get-ChildItem -LiteralPath $themeDir -Filter '*.toml' -File | ForEach-Object {
-    if ($keepThemes -notcontains $_.Name) {
-        Remove-Item -LiteralPath $_.FullName -Force
-        $cut++
+if ($Themes -eq 'release') {
+    # 13 套：6 浅 + 6 深 + 两套云桴自制。两个官方默认必须留（找不到配置时回退用）；
+    # grey_light 与 primer_light 底色同为 #FFFFFF、sultana_night 与 dark_arts 同为深紫，
+    # 按底色命名无法区分，不随包（文件留在源码里）。
+    $keepThemes = @(
+        'yunfu_light.toml', 'yunfu.toml',
+        'default_light.toml', 'default_dark.toml',
+        'friendly_summer.toml', 'otium_light.toml', 'chalky_soil.toml', 'primer_light.toml',
+        'waterlily_dark.toml', 'nord.toml', 'catppuccin_mocha.toml', 'tomorrow_night.toml',
+        'dark_arts.toml'
+    )
+    $missing = @($keepThemes | Where-Object { -not (Test-Path -LiteralPath (Join-Path $themeDir $_)) })
+    if ($missing.Count -gt 0) {
+        throw "白名单主题在产物里缺失: $($missing -join ', ')"
     }
+    $cut = 0
+    Get-ChildItem -LiteralPath $themeDir -Filter '*.toml' -File | ForEach-Object {
+        if ($keepThemes -notcontains $_.Name) {
+            Remove-Item -LiteralPath $_.FullName -Force
+            $cut++
+        }
+    }
+    "主题: release 口径，保留 $($keepThemes.Count) 套，移除 $cut 套"
+} else {
+    $allThemes = (Get-ChildItem -LiteralPath $themeDir -Filter '*.toml' -File).Count
+    "主题: full 口径，全量保留 $allThemes 套"
 }
-"主题裁剪: 保留 $($keepThemes.Count) 套，移除 $cut 套"
 
 "已装到: $Target"
 $disk = Get-PSDrive D

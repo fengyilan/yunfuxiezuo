@@ -380,6 +380,19 @@ def languageName(code: str) -> str:
     return QLocale(code).nativeLanguageName().title()
 
 
+def uiIsChinese() -> bool:
+    """Custom: whether the interface language is Chinese.
+
+    A few custom labels (the references table, the wording of keyword lines)
+    are picked by language here instead of being put in ``zh_fallback.py``:
+    that fallback is consulted for *every* language, so a key added there
+    would also turn an English interface Chinese.
+    """
+    from novelwriter import CONFIG
+
+    return CONFIG.guiLocale.lower().startswith("zh")
+
+
 def elide(text: str, length: int) -> str:
     """Elide a piece of text to a maximum length."""
     if len(text) > (cut := max(4, length)):

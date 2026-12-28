@@ -28,12 +28,14 @@ import logging
 import os
 import sys
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PyQt6.QtWidgets import QApplication, QErrorMessage
 
 from novelwriter.config import Config
-from novelwriter.error import exceptionHandler
+from novelwriter.error import exceptionHandler, logException
+from novelwriter.migration import migrateOldDirs
 from novelwriter.shared import SharedData
 from novelwriter.splash import NSplashScreen
 
@@ -231,12 +233,24 @@ def main(sysArgs: list | None = None) -> GuiMain | None:
         sys.exit(errorCode)
 
     # Custom: this build keeps its own prefs and recent projects, so the stock
-    # build in E:\novelwriter原版 can never write over them (same app name would
-    # otherwise mean the same %LOCALAPPDATA%\novelwriter and %APPDATA%\novelwriter).
+    # build cannot ever write over them (same app name would otherwise mean the
+    # same %LOCALAPPDATA%\novelwriter and %APPDATA%\novelwriter).
+    # 3.1-09: the folders are named after the product now. Whatever the old
+    # "novelwriter-dev" folders hold is carried over once, before the config
+    # is read — the old copy wins on a name clash, so settings the author has
+    # been using are not replaced by leftovers in the new folders.
+    bMigrate = confPath is None and dataPath is None
     if confPath is None:
-        confPath = os.path.join(os.getenv("LOCALAPPDATA") or "", "novelwriter-dev")
+        confPath = os.path.join(os.getenv("LOCALAPPDATA") or "", "yunfuxiezuo")
     if dataPath is None:
-        dataPath = os.path.join(os.getenv("APPDATA") or "", "novelwriter-dev")
+        dataPath = os.path.join(os.getenv("APPDATA") or "", "yunfuxiezuo")
+
+    if bMigrate:
+        try:
+            migrateOldDirs(Path(confPath), Path(dataPath))
+        except Exception:
+            # A broken migration must never keep the program from starting
+            logException()
 
     # Finish initialising config
     CONFIG.initConfig(confPath, dataPath)

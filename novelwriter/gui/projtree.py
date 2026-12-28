@@ -677,6 +677,7 @@ class GuiProjectTree(RowBandMixin, QTreeView):
             return
 
         tHandle = None
+        bOpenCard = False
         if itemType == nwItemType.ROOT and isinstance(itemClass, nwItemClass):
             sPos = -1
             if (
@@ -750,6 +751,11 @@ class GuiProjectTree(RowBandMixin, QTreeView):
                                     f"## {newLabel}\n\n@tag: {newLabel}\n\n",
                                     addHeading=False,
                                 )
+                                # Custom: 0.3.1-01。船长要「建完跳到那张新卡」，
+                                # 好在上面接着填 @char / %Short；原先只把节点选中，
+                                # 人还得再点一次。只有落到卡片根下这条路径跳，
+                                # 章节/正文新建不跳（船长 2026-12-28 定）。
+                                bOpenCard = True
                             elif hLevel > 0:
                                 SHARED.project.writeNewFile(tHandle, hLevel, not nNote)
                             SHARED.project.index.reIndexHandle(tHandle)
@@ -760,6 +766,10 @@ class GuiProjectTree(RowBandMixin, QTreeView):
         # Select the new item automatically
         if tHandle:
             self.setSelectedHandle(tHandle)
+            if bOpenCard:
+                # Custom: 0.3.1-01，卡片根下新建的卡建完直接打开，
+                # 光标就在卡正文里，接着填 @char / %Short。
+                self.projView.openDocumentRequest.emit(tHandle, nwDocMode.EDIT, "", True)
 
         return
 

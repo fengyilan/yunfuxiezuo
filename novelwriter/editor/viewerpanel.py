@@ -40,7 +40,7 @@ from PyQt6.QtWidgets import (
 )
 
 from novelwriter import CONFIG, SHARED
-from novelwriter.common import checkInt, qtAddAction
+from novelwriter.common import checkInt, qtAddAction, uiIsChinese
 from novelwriter.constants import nwKeyWords, nwLabels, nwLists, nwStyles, trConst
 from novelwriter.enum import nwChange, nwDocMode, nwItemClass
 from novelwriter.extensions.modified import NFlatIconButton
@@ -258,11 +258,12 @@ class _ViewPanelBackRefs(QTreeWidget):
 
     # 引用键 → 这一章里的关系，按此顺序拼进「出现方式」列。
     # 卡只有一种（人物卡），出场 / 视角 / 焦点 / 提及是它在这一章被引用的方式。
-    REF_MODES: ClassVar[list[tuple[str, str]]] = [
-        (nwKeyWords.CHAR_KEY, "出场"),
-        (nwKeyWords.POV_KEY, "视角"),
-        (nwKeyWords.FOCUS_KEY, "焦点"),
-        (nwKeyWords.MENTION_KEY, "提及"),
+    # 每项是（引用键, 中文, 英文）：列里按界面语言取词，0.3.1-04。
+    REF_MODES: ClassVar[list[tuple[str, str, str]]] = [
+        (nwKeyWords.CHAR_KEY, "出场", "Attends"),
+        (nwKeyWords.POV_KEY, "视角", "POV"),
+        (nwKeyWords.FOCUS_KEY, "焦点", "Focus"),
+        (nwKeyWords.MENTION_KEY, "提及", "Mentioned"),
     ]
 
     def __init__(self, parent: GuiDocViewerPanel) -> None:
@@ -280,7 +281,7 @@ class _ViewPanelBackRefs(QTreeWidget):
         # "document" elsewhere (outline, project tree tooltips). Pick the word
         # by interface language instead. The mode column used to be hardcoded
         # Chinese, so it gets the same treatment to keep English UI clean.
-        isZh = CONFIG.guiLocale.lower().startswith("zh")
+        isZh = uiIsChinese()
         sSection = "章节" if isZh else "Section"
         sMode = "出现方式" if isZh else "Appearance"
 
@@ -358,7 +359,7 @@ class _ViewPanelBackRefs(QTreeWidget):
             for rTag, rModes in hItem.references.items():
                 if rTag in tSet:
                     rKeys.update(rModes)
-            modes = {mLbl for kKey, mLbl in self.REF_MODES if kKey in rKeys}
+            modes = {kKey for kKey, _, _ in self.REF_MODES if kKey in rKeys}
             if not modes:
                 continue
             if aHandle in hits:
@@ -373,13 +374,17 @@ class _ViewPanelBackRefs(QTreeWidget):
         tree = SHARED.project.tree
         order = {h: i for i, h in enumerate(tree.allDocs())}
 
-        # 按「卷 › 章」聚合：同一章里多个场景引用该标签，只出一行。
-        # 顺序按项目树 allDocs() 的位置，不按索引遍历顺序。
+        # 按文档聚合：一行一个引用它的文档。顺序按项目树 allDocs() 的位置，
+        # 不按索引遍历顺序。
+        # itemPath 是从本节点往上走的（不含自己），所以 reversed 之后
+        # path[:2] 取到的是「项目根 › 卷」，只用来拼第一列的卷路径。
+        # 分组键必须用文档本身：早前用 path[:2] 的 handle 当键，同一卷下
+        # 所有章算成一组，只留下 pos 最小的那条（第 1 章），0.3.1-05。
         groups: dict[tuple[str, ...], list] = {}
         for tHandle, (sTitle, hItem, modes) in hits.items():
             path = list(reversed(tree.itemPath(tHandle, withName=True)))
             shown = path[:2]
-            key = tuple(handle for handle, _ in shown) or (tHandle,)
+            key = (tHandle,)
             tLabel = " › ".join(name for _, name in shown) or tHandle
             pos = order.get(tHandle, 10**6)
             if key not in groups:
@@ -390,8 +395,12 @@ class _ViewPanelBackRefs(QTreeWidget):
                 if pos < cGroup[0]:
                     cGroup[0], cGroup[1], cGroup[2], cGroup[3] = pos, tHandle, sTitle, hItem
 
+        isZh = uiIsChinese()
+        sep = "、" if isZh else ", "
         for _, tHandle, sTitle, hItem, tLabel, modes in sorted(groups.values(), key=lambda g: g[0]):
-            mText = "、".join(mLbl for _, mLbl in self.REF_MODES if mLbl in modes)
+            mText = sep.join(
+                (sZh if isZh else sEn) for kKey, sZh, sEn in self.REF_MODES if kKey in modes
+            )
             self._setTreeItemValues(tHandle, sTitle, hItem, tLabel, mText)
 
     def refreshDocument(self, tHandle: str) -> None:

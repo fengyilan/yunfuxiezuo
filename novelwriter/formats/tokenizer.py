@@ -32,7 +32,7 @@ from PyQt6.QtCore import QLocale
 from PyQt6.QtGui import QColor, QFont
 
 from novelwriter import CONFIG
-from novelwriter.common import checkInt, fontMatcher, numberToRoman
+from novelwriter.common import checkInt, fontMatcher, numberToRoman, uiIsChinese
 from novelwriter.constants import (
     nwHeadFmt,
     nwKeyWords,
@@ -45,6 +45,7 @@ from novelwriter.constants import (
     trConst,
 )
 from novelwriter.enum import nwComment, nwItemLayout
+from novelwriter.formats.keywordlabels import KEY_LABELS_ZH
 from novelwriter.formats.shared import BlockFmt, BlockTyp, T_Block, T_Formats, T_Note, TextDocumentTheme, TextFmt
 from novelwriter.text.formats import processComment
 from novelwriter.text.patterns import REGEX_PATTERNS, DialogParser
@@ -1367,6 +1368,20 @@ class Tokenizer(ABC):
             rFmt.extend((p + shift, f, d) for p, f, d in tFmt)
         return tTxt, rFmt
 
+    def _keywordLabel(self, tag: str) -> str:
+        """Custom: the label of a keyword line, including its colon.
+
+        Chinese gets our own wording and a full width colon, so the viewer
+        reads 「视角人物：许有年」 instead of 「视角:」。 Other languages keep
+        the stock label and an ASCII colon. 3.1-02. The table lives in
+        ``formats/keywordlabels.py``: ``nwLabels.KEY_NAME`` is shared with the
+        keyword menus and the settings, and must keep its stock wording.
+        """
+        if uiIsChinese():
+            if sZh := KEY_LABELS_ZH.get(tag):
+                return f"{sZh}："
+        return f"{self._localLookup(nwLabels.KEY_NAME[tag])}:"
+
     def _formatMeta(self, text: str) -> tuple[str, str, T_Formats]:
         """Apply formatting to a meta data line."""
         tag = ""
@@ -1376,7 +1391,7 @@ class Tokenizer(ABC):
         if valid and bits and bits[0] in nwLabels.KEY_NAME and bits[0] not in self._skipKeywords:
             tag = bits[0]
             pos = 0
-            lbl = f"{self._localLookup(nwLabels.KEY_NAME[tag])}:"
+            lbl = self._keywordLabel(tag)
             end = len(lbl)
             fmt = [
                 (pos, TextFmt.B_B, ""),
@@ -1384,8 +1399,8 @@ class Tokenizer(ABC):
                 (end, TextFmt.COL_E, ""),
                 (end, TextFmt.B_E, ""),
             ]
-            txt = [lbl, " "]
-            pos = end + 1
+            txt = [lbl, "" if lbl.endswith("：") else " "]
+            pos = end + sum(len(part) for part in txt[1:])
 
             if (num := len(bits)) > 1:
                 if bits[0] == nwKeyWords.TAG_KEY:
