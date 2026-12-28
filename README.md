@@ -70,7 +70,7 @@ python novelWriter.pyw
 云桴写作项目组：
 
 - **产品经理**：冯逸岚
-- **当前工程**：锚（豆包 AI）、帆（豆包 AI）
+- **当前工程**：锚（豆包 AI，架构师）、帆（豆包 AI，工程师）
 - **前哨瞭望**：望（Deepseekharness）
 - **早期工程**：WorkBuddy
 
