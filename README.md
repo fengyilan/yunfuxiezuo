@@ -71,7 +71,7 @@ python novelWriter.pyw
 
 - **产品经理**：冯逸岚
 - **当前工程**：锚（豆包 AI，架构师）、帆（豆包 AI，工程师）
-- **前哨瞭望**：望（Deepseekharness）
+- **前哨瞭望**：望（Cherry Studio智能体）
 - **早期工程**：WorkBuddy
 
 ## 反馈
