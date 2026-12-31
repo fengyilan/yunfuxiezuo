@@ -23,7 +23,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 from __future__ import annotations
 
 from PyQt6.QtCore import QPropertyAnimation, Qt, pyqtProperty, pyqtSlot  # type: ignore
-from PyQt6.QtGui import QEnterEvent, QPainter, QPaintEvent, QResizeEvent
+from PyQt6.QtGui import QColor, QEnterEvent, QPainter, QPaintEvent, QResizeEvent
 from PyQt6.QtWidgets import QAbstractButton, QWidget
 
 from novelwriter import SHARED
@@ -33,7 +33,7 @@ from novelwriter.types import QAnimDeleteWhenStopped, QtNoPen, QtPaintAntiAlias,
 class NSwitch(QAbstractButton):
     """Custom: Toggle Switch."""
 
-    __slots__ = ("_offset", "_rH", "_rR", "_xH", "_xR", "_xW")
+    __slots__ = ("_offset", "_rH", "_rR", "_xH", "_xR", "_xW", "_onCol", "_offCol", "_knobCol")
 
     def __init__(self, parent: QWidget, height: int = 0) -> None:
         super().__init__(parent=parent)
@@ -43,6 +43,11 @@ class NSwitch(QAbstractButton):
         self._xR = int(self._xH * 0.5)
         self._rH = self._xH - 4
         self._rR = self._xR - 2
+
+        # Custom: 设置页占位——给定了颜色就用它画，不给就照旧走主题
+        self._onCol: QColor | None = None
+        self._offCol: QColor | None = None
+        self._knobCol: QColor | None = None
 
         self.setCheckable(True)
         self.setSizePolicy(QtSizeFixed, QtSizeFixed)
@@ -79,6 +84,27 @@ class NSwitch(QAbstractButton):
     #  Events
     ##
 
+    def setSpecAppearance(
+        self,
+        width: int,
+        height: int,
+        onColor: QColor,
+        offColor: QColor,
+        knobColor: QColor,
+    ) -> None:
+        """Custom: resize and repaint the switch with explicit colours."""
+        self._xW = width
+        self._xH = height
+        self._xR = height // 2
+        self._rH = height - 4
+        self._rR = self._xR - 2
+        self._onCol = onColor
+        self._offCol = offColor
+        self._knobCol = knobColor
+        self.setFixedSize(width, height)
+        self._offset = (self._xW - self._xR) if self.isChecked() else self._xR
+        self.update()
+
     def resizeEvent(self, event: QResizeEvent) -> None:
         """Overload resize to ensure correct offset."""
         super().resizeEvent(event)
@@ -91,6 +117,17 @@ class NSwitch(QAbstractButton):
         painter = QPainter(self)
         painter.setRenderHint(QtPaintAntiAlias, True)
         painter.setOpacity(1.0 if self.isEnabled() else 0.5)
+
+        if self._onCol is not None and self._offCol is not None and self._knobCol is not None:
+            # Custom: 设置页规格——开暖白 .85、关 .20，滑块取前景色
+            painter.setPen(QtNoPen)
+            painter.setBrush(self._onCol if self.isChecked() else self._offCol)
+            painter.drawRoundedRect(0, 0, self._xW, self._xH, self._xR, self._xR)
+            painter.setBrush(self._knobCol)
+            xPos = self._xW - self._offset if self.isRightToLeft() else self._offset
+            painter.drawEllipse(xPos - self._rR, 2, self._rH, self._rH)
+            painter.end()
+            return
 
         painter.setPen(palette.highlight().color() if self.hasFocus() else palette.mid().color())
         painter.setBrush(SHARED.theme.accentCol if self.isChecked() else palette.alternateBase())

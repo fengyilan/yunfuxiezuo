@@ -228,6 +228,25 @@ ZH_FALLBACK: dict[str, str] = {
     "Story Structure": "故事结构",
     "Saved": "已保存",
     "Unsaved": "未保存",
+    # Custom: 2026-12-30 文档状态默认四档由船长定名，见 core/project.py
+    # setDefaultStatusImport() 的注释。源串进不了 zh_CN 目录，中文由此供。
+    "Outline": "大纲",
+    "First Draft": "初稿",
+    "Editing": "编辑",
+    "Final Draft": "完稿",
+    # Custom: 2026-12-30 各对话框右下那个标准「关闭」键，目录里没有 context
+    # "Button" 的译文，界面上裸露出英文 Close（还带红色销毁图标，看着像粉色），
+    # 锚 143 实机抓到。文案归这张表，别再去动目录。
+    "Close": "关闭",
+    # Custom: 2026-12-30 关文档后状态栏不再留上一份文档的名字（锚 147）。
+    "Closed Document": "已关闭文档",
+    # Custom: 2026-12-30 重要性四档由船长定名，见 core/project.py
+    # setDefaultStatusImport() 的注释。源串故意避开目录里已有译文的词
+    # （"Major" 在 nw_zh_CN 里译作"主要的"），中文只从这张表出。
+    "Undecided": "未定",
+    "Minor": "次要",
+    "Significant": "重要",
+    "Core": "核心",
     "Missing Auto-Replace Keys": "缺失的自动替换键",
     "Characters in dialogue": "对话字数",
     "Dialogue": "对话",

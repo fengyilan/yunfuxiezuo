@@ -1,13 +1,13 @@
 # Build the onedir test package of novelWrite.
 #
 # Usage, from anywhere:
-#   pwsh -File D:\novelwriter\yunfuxiezuo-dev\packaging\build.ps1
+#   pwsh -File D:\yunfuxiezuo\yunfuxiezuo\packaging\build.ps1
 #   pwsh -File ...\build.ps1 -Version 0.1.1 -Target D:\yunfuxiezuo-release-0.1.1
 #
 # 版本档位（船长 2026-12-25 定，锚 045）：
-#   开发版 0.1.2  只在 dev 源码里，不打包
-#   测试版 0.1.1  打包冻结，开发告一段落交船长
-#   用户版 0.1.0  对外发布，本脚本默认值
+#   开发版 0.4.0  只在 dev 源码里，不打包
+#   测试版 0.4.0  打包冻结，开发告一段落交船长
+#   用户版 0.4.0  对外发布，本脚本默认值
 #
 # Everything heavy (pip cache, temp, work dir, dist dir) stays on D, since
 # the C drive on this machine is nearly full. The zip never goes into the
@@ -15,8 +15,8 @@
 
 param(
     [string]$Python = 'D:\novelWriter\_build\python\python.exe',
-    # 注入到包里的版本号：默认 0.1.0（用户版），打测试版传 0.1.7、0.1.8。
-    [string]$Version = '0.1.0',
+    # 注入到包里的版本号：默认 0.4.0，打别的档位时显式传 -Version。
+    [string]$Version = '0.4.0',
     # 档位：dev 开发版 / test 测试版 / stable 用户版。
     # 只写进包内 meta.toml 的 type 字段，供「版本说明」显示；不影响版本号。
     [ValidateSet('dev', 'test', 'stable')]
@@ -36,7 +36,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $Repo = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
-$Build = 'D:\novelWriter\_build'
+$Build = 'D:\yunfuxiezuo\_build'
 $env:PIP_CACHE_DIR = Join-Path $Build 'pip-cache'
 $env:TEMP = Join-Path $Build 'tmp'
 $env:TMP = $env:TEMP
@@ -46,8 +46,8 @@ $spec = Join-Path $Repo 'packaging\novelWrite.spec'
 $dist = Join-Path $Build 'dist'
 $work = Join-Path $Build 'work'
 
-# 版本号注入：git 里的 __version__ 是 dev 号（0.1.2），打出来的包必须是指定档位
-# （默认 0.1.0 用户版，-Version 0.1.1 为测试版）。
+# 版本号注入：git 里的 __version__ 是 dev 号，打出来的包必须是指定档位
+# （默认 0.4.0，-Version 可覆盖）。
 # PyInstaller 直接编译源码，所以只能先临时改、打完无论如何还原——
 # 绝不能让打包用的号留在工作区里被提交。
 $relVer = $Version

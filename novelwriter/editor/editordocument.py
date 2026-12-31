@@ -137,6 +137,12 @@ class GuiTextDocument(QTextDocument):
         # touched afterwards got the hidden formats. Opening a document now
         # always reflects the setting, no toggle needed.
         self._syntax.setMarkupHiding(CONFIG.hideMarkups)
+        # Custom: 同一个高亮器实例被所有文档复用，reveal 集合记录的还是
+        # 上一篇稿子的块号。切文档时若上一篇的光标停在标题块（很常见，
+        # 打开一篇就落在第 0 块），残留的 0 会让新稿标题的标记露出来——
+        # 光标明明在下面，标题却带着井号。这里先清空，再由光标落位后的
+        # _cursorMoved 重新算出真正该露的那一块。
+        self._syntax.setRevealBlocks(frozenset())
 
         self.blockSignals(True)
         self.setUndoRedoEnabled(False)

@@ -212,8 +212,12 @@ class ProjectItem:
         item["class"] = str(self._class.name)
         meta["expanded"] = yesNo(self._expanded)
         if not self.hasNoStatus():
-            name["status"] = str(self._status)
-            name["import"] = str(self._import)
+            # Custom: 没设过就不写这条属性。原来会写成字符串 "None"，
+            # 下次读回又被兜底成第一项状态。
+            if self._status:
+                name["status"] = str(self._status)
+            if self._import:
+                name["import"] = str(self._import)
 
         if self._type == nwItemType.FILE:
             item["layout"] = str(self._layout.name)
@@ -499,9 +503,9 @@ class ProjectItem:
             # Change layout to note if it is not in an allowed folder
             self.setLayout(nwItemLayout.NOTE)
 
-        if self._status is None:
-            self.setStatus("New")  # This forces a default value lookup
-
+        # Custom: 状态没设过就保持空，不再自动填第一项。中文界面里第一项的
+        # 名字是「新建」，自动填上等于树上每篇文档都顶着一个「新建」，看着
+        # 像程序自己塞的值（船长 2026-12-29「这里传值不是咱们设定的」）。
         if self._import is None:
             self.setImport("New")  # This forces a default value lookup
 
@@ -587,13 +591,23 @@ class ProjectItem:
         """Set the item status by looking it up in the valid status
         items of the current project.
         """
-        self._status = None if self.hasNoStatus() else self._project.data.itemStatus.check(value)
+        # Custom: 没设过就保持 None。上游会拿未知值去 check()，那会兜底成
+        # 第一项，于是「没设状态」的文档一存盘就变回第一项（中文下叫「新建」），
+        # 怎么清都清不掉（船长 2026-12-29「这里传值不是咱们设定的」）。
+        if self.hasNoStatus() or value is None or str(value).strip() in ("", "None"):
+            self._status = None
+        else:
+            self._status = self._project.data.itemStatus.check(value)
 
     def setImport(self, value: Any) -> None:
         """Set the item importance by looking it up in the valid import
         items of the current project.
         """
-        self._import = None if self.hasNoStatus() else self._project.data.itemImport.check(value)
+        # Custom: 同 setStatus，没设过就保持 None，不兜底成第一项。
+        if self.hasNoStatus() or value is None or str(value).strip() in ("", "None"):
+            self._import = None
+        else:
+            self._import = self._project.data.itemImport.check(value)
 
     def setActive(self, state: Any) -> None:
         """Set the active flag."""

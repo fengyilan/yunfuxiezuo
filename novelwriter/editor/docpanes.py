@@ -263,9 +263,10 @@ class GuiDocPanes(QWidget):
         # instead of leaving a grey strip below the document body.
         self.docEditor.docFooter.setVisible(not (focusMode and CONFIG.hideFocusFooter))
         self.docEditor.docHeader.setFocusMode(focusMode)
-        # Custom: hide the format tool bar strip in Focus Mode so the left edge
-        # is clean; it comes back on exit according to showEditToolBar.
-        self.docEditor.docToolBar.setVisible(not focusMode and CONFIG.showEditToolBar)
+        # Custom: 格式条常显在标题条下方，聚焦模式下才收起；退出后按
+        # showEditToolBar 恢复。
+        self.docEditor.docToolBar.setVisible(True)
+        self.docEditor.fmtBar.setVisible(not focusMode and self.docEditor.fmtBarOn)
         # Custom: 聚焦模式切换后重算边距并整窗重绘，避免底部留空条、顶部留残影。
         self.docEditor.updateDocMargins()
         self.docEditor.update()
@@ -325,6 +326,10 @@ class GuiDocPanes(QWidget):
                 SHARED.setFocusMode(False)
             self.saveDocument()
             self.docEditor.clearEditor()
+            # Custom: 状态栏那行「已打开的文档: ×××」跟着文档一起收，不然空位子
+            # 上还挂着上一份文档的名字（锚 147 第四节）。打开文档那条消息也走
+            # 同一个 SHARED.newStatusMessage，这里按同样方式覆盖掉。
+            SHARED.newStatusMessage(self.tr("Closed Document"))
 
     def openDocument(
         self,

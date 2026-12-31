@@ -26,11 +26,20 @@ import logging
 
 from typing import NamedTuple
 
-from PyQt6.QtCore import Qt, pyqtSignal, pyqtSlot
-from PyQt6.QtGui import QAction, QCloseEvent, QColor, QKeyEvent, QKeySequence
+from PyQt6.QtCore import QSize, Qt, pyqtSignal, pyqtSlot
+from PyQt6.QtGui import (
+    QAction,
+    QCloseEvent,
+    QColor,
+    QIcon,
+    QKeyEvent,
+    QKeySequence,
+    QPalette,
+)
 from PyQt6.QtWidgets import (
+    QAbstractSpinBox,
+    QComboBox,
     QCompleter,
-    QDialogButtonBox,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -40,6 +49,7 @@ from PyQt6.QtWidgets import (
     QMenu,
     QPushButton,
     QScrollArea,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -54,7 +64,7 @@ from novelwriter.extensions.configlayout import NColorLabel, NScrollableForm
 from novelwriter.extensions.modified import NComboBox, NDialog, NDoubleSpinBox, NIconButton, NSpinBox
 from novelwriter.extensions.pagedsidebar import NPagedSideBar
 from novelwriter.extensions.switch import NSwitch
-from novelwriter.types import QtAlignCenter, QtRoleAccept, QtRoleReject
+from novelwriter.types import QtAlignCenter
 
 logger = logging.getLogger(__name__)
 
@@ -89,7 +99,7 @@ class GuiPreferences(NDialog):
         # 911×512，可用高 480 上下），硬顶会把窗口整条顶出屏幕，「保存／
         # 取消」点不到。所以下限按当前屏幕可用高度夹一次，屏幕装不下时以
         # 屏幕为准——侧栏外裹了滚动区，矮下去也能滚到「高级」。
-        minW, minH = 700, 620
+        minW, minH = 860, 620
         # Custom: 配置里存的是上次的窗口尺寸，可能是大屏上拖出来的。换到
         # 小屏后原尺寸会把窗口撑得比屏幕还大，所以按当前屏幕可用区夹一次。
         winW, winH = CONFIG.prefsWinSize
@@ -105,14 +115,27 @@ class GuiPreferences(NDialog):
         self.setMinimumSize(minW, minH)
         self.resize(max(winW, minW), max(winH, minH))
 
-        # Title
+        # Custom: 整页配色在这里派生一次（113 号口径）：左栏 base 压暗一档、
+        # 右区 base、前景 default，其余全是前景的透明度档。一个十六进制色
+        # 都不写，切主题时整页跟着走。
+        self.colBase = QColor(SHARED.theme.getBaseColor("base"))
+        self.colText = QColor(SHARED.theme.getBaseColor("default"))
+        # Custom: 侧栏只比页面低一档（12-29：「侧边栏改颜色」，122 太灰太重，
+        # 与右区放在一起显脏）。106 是肉眼能分出区、又不发灰的量。
+        self.colRail = QColor(self.colBase).darker(106)
+        self.setStyleSheet(self._styleSheet())
+
+        # Brand
+        # Custom: 「设置」两字是左栏顶上起头的第一行，不居中——设置窗口的
+        # 左上角是一行字，不是一块牌匾。尺寸见 115 号：品牌行 64 高、15px/600。
         self.titleLabel = NColorLabel(
             self.tr("Preferences"),
             self,
-            color=SHARED.theme.helpText,
-            scale=NColorLabel.HEADER_SCALE,
-            indent=4,
+            color=self._alpha(self.colText, 0.92),
+            scale=NColorLabel.NORMAL_SCALE,
+            indent=0,
         )
+        self.titleLabel.setObjectName("PrefBrand")
 
         # Search Box
         self.searchAction = QAction(SHARED.theme.getIcon("search:apply"), "")
@@ -121,24 +144,26 @@ class GuiPreferences(NDialog):
         self.searchText = QLineEdit(self)
         self.searchText.setPlaceholderText(self.tr("Search"))
         self.searchText.setAccessibleName(self.searchText.placeholderText())
-        self.searchText.setMinimumWidth(200)
+        self.searchText.setFixedWidth(300)
         self.searchText.addAction(self.searchAction, QLineEdit.ActionPosition.TrailingPosition)
 
         # SideBar
-        # Custom: 行高放大、换扁平样式，侧栏铺一层淡底与正文分开。
-        # 分组标题行高单独压低，否则四组标题加八个按钮排不进窗口。
+        # Custom: 扁平样式，行高与配色由 _styleSidebar() 按 115 号规格重设
+        # （列表项 34 高、12.5px/.55，选中是暖白 .10 的圆角块）。
         self.sidebar = NPagedSideBar(self, rowScale=2.6, flat=True, labelScale=1.5)
         self.sidebar.setLabelColor(SHARED.theme.helpText)
         self.sidebar.setAccessibleName(self.titleLabel.text())
         self.sidebar.buttonClicked.connect(self._sidebarClicked)
-        self.sidebar.setMinimumWidth(170)
-        self.sidebar.setAutoFillBackground(True)
+        self.sidebar.setMinimumWidth(206)
+        self.sidebar.setAutoFillBackground(False)
+        # Custom: 侧栏底色由外裹的左栏统一刷（见 setLayout 之前的 rail），
+        # 栏自身透明，栏与正文之间不画分隔线。
         self.sidebar.setStyleSheet(
-            "QToolBar { background-color: palette(alternate-base); border: none; }"
+            "QToolBar { background: transparent; border: none; }"
         )
 
-        # Custom: 矮窗口（小屏加高缩放）时十二行排不满，QToolBar 会把多出来
-        # 的项收进底部扩展箭头，点不到。外裹一层滚动区：栏本身保持内容高度，
+        # Custom: 矮窗口（小屏加高缩放）时排不满，QToolBar 会把多出来的项
+        # 收进底部扩展箭头，点不到。外裹一层滚动区：栏本身保持内容高度，
         # 窗口不够高就出竖向滚动条，滚轮或拖条都能到「高级」。
         self.sidebarScroll = QScrollArea(self)
         self.sidebarScroll.setWidget(self.sidebar)
@@ -150,50 +175,137 @@ class GuiPreferences(NDialog):
         self.sidebarScroll.setVerticalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAsNeeded
         )
-        self.sidebarScroll.setMinimumWidth(170)
+        self.sidebarScroll.setMinimumWidth(206)
         self.sidebarScroll.viewport().setAutoFillBackground(False)
+        # Custom: 左栏底色也由外面那层 rail 刷，滚动区透明且无分隔线。
         self.sidebarScroll.setStyleSheet(
-            "QScrollArea { background-color: palette(alternate-base); border: none;"
-            " border-right: 1px solid palette(mid); }"
+            "QScrollArea { background: transparent; border: none; }"
         )
 
         # Form
         self.mainForm = NScrollableForm(self)
-        self.mainForm.setHelpTextStyle(SHARED.theme.helpText)
-        # Custom: 每页顶上一个主标题，行距拉开，标签靠右贴控件
-        self.mainForm.setRowSpacing(16)
+        self.mainForm.setHelpTextStyle(self._alpha(self.colText, 0.45))
         self.mainForm.setLargeHeadings(True)
         self.mainForm.setLabelAlignment(
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         )
+        # Custom: 卡片模式——同一组内的项装进一张无边框卡片（115 号：底
+        # 暖白 .05、圆角 10、行内边距 16/18），行距靠内边距给，不压缩行距。
+        self.mainForm.setCardMode(True)
+        self.mainForm.setFormMargins(0, 0, 0, 0)
+        # Custom: 右栏竖向滚动条常驻，预留 5px，滚动条出现前后文字不横移；
+        # 横向一律关掉，不给版心添横条。
+        self.mainForm.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.mainForm.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOn
+        )
+        # Custom: 112 要求全页一根线不画，表单不再画外框。
+        self.mainForm.setFrameShape(QFrame.Shape.NoFrame)
 
         # Buttons
+        # Custom: 底部两个按钮手工排。QDialogButtonBox 的左右顺序跟平台走
+        # （Windows 下先放接受键），装不下「取消在左、保存在右」。
         self.btnSave = SHARED.theme.getStandardButton(nwStandardButton.SAVE, self)
+        self.btnSave.setObjectName("PrefSave")
+        # Custom: 稿二口径是纯文字按钮，尺寸与配色全交给对话框样式表，
+        # 主题按钮自带的图标和行内样式要摘掉，否则实心底盖不上。
+        self.btnSave.setIcon(QIcon())
+        self.btnSave.setStyleSheet("")
+        self.btnSave.setFixedHeight(34)
         self.btnSave.clicked.connect(self._doSave)
 
         self.btnCancel = SHARED.theme.getStandardButton(nwStandardButton.CANCEL, self)
+        self.btnCancel.setObjectName("PrefCancel")
+        self.btnCancel.setIcon(QIcon())
+        self.btnCancel.setStyleSheet("")
+        self.btnCancel.setFixedHeight(34)
         self.btnCancel.clicked.connect(self.closeDialog)
 
-        self.btnBox = QDialogButtonBox(self)
-        self.btnBox.addButton(self.btnSave, QtRoleAccept)
-        self.btnBox.addButton(self.btnCancel, QtRoleReject)
-
         # Assemble
+        # Custom: 左栏通高（品牌 + 分组导航），右列三段（搜索 / 表单 / 按钮）。
+        self.rail = QWidget(self)
+        self.rail.setObjectName("PrefRail")
+        self.rail.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.rail.setFixedWidth(236)
+        # Custom: 细滚动条的凹槽取 palette(window)，把栏自己的 Window 色也
+        # 设成栏底色，凹槽才不会在压暗的栏上留一条浅色竖条。
+        railPalette = self.rail.palette()
+        railPalette.setColor(QPalette.ColorRole.Window, self.colRail)
+        self.rail.setPalette(railPalette)
+
+        # Custom: 品牌行 64 高，字左起 12（加上栏的 10 内缩＝距窗口 22）
+        self.brandRow = QWidget(self.rail)
+        self.brandRow.setFixedHeight(64)
+        self.brandBox = QHBoxLayout()
+        self.brandBox.setContentsMargins(12, 0, 12, 0)
+        self.brandBox.setSpacing(0)
+        self.brandBox.addWidget(self.titleLabel, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.brandBox.addStretch(1)
+        self.brandRow.setLayout(self.brandBox)
+
+        # Custom: 导航项在左栏里左右各让 10px，底部也让 10px——与 111 的
+        # rail padding（0 10px 10px）一致。滚动区占满这条内缩后的宽度。
+        self.navBox = QVBoxLayout()
+        self.navBox.setContentsMargins(10, 0, 10, 10)
+        self.navBox.setSpacing(0)
+        self.navBox.addWidget(self.sidebarScroll, 1)
+
+        self.railBox = QVBoxLayout()
+        self.railBox.setContentsMargins(0, 0, 0, 0)
+        self.railBox.setSpacing(0)
+        self.railBox.addWidget(self.brandRow)
+        self.railBox.addLayout(self.navBox, 1)
+        self.rail.setLayout(self.railBox)
+
+        # Custom: 顶栏 64 高、搜索框 300×34、右缘距窗口 22（115 号口径）
         self.searchBox = QHBoxLayout()
-        self.searchBox.addWidget(self.titleLabel)
+        self.searchBox.setContentsMargins(22, 0, 22, 0)
+        self.searchBox.setSpacing(0)
         self.searchBox.addStretch(1)
-        self.searchBox.addWidget(self.searchText, 1)
+        self.searchBox.addWidget(self.searchText, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        self.mainBox = QHBoxLayout()
-        self.mainBox.addWidget(self.sidebarScroll)
+        self.hdRow = QWidget(self)
+        self.hdRow.setFixedHeight(64)
+        self.hdRow.setLayout(self.searchBox)
+
+        # Custom: 内容区 padding 18/30，卡片与控件都从这条内容边界起算
+        self.mainHolder = QWidget(self)
+        self.mainBox = QVBoxLayout()
+        self.mainBox.setContentsMargins(30, 18, 30, 0)
+        self.mainBox.setSpacing(0)
         self.mainBox.addWidget(self.mainForm)
-        self.mainBox.setContentsMargins(0, 0, 0, 0)
+        self.mainHolder.setLayout(self.mainBox)
 
-        self.outerBox = QVBoxLayout()
-        self.outerBox.addLayout(self.searchBox)
-        self.outerBox.addLayout(self.mainBox)
-        self.outerBox.addWidget(self.btnBox)
-        self.outerBox.setSpacing(8)
+        # Custom: 底部按钮区 padding 14/22/20，整组右对齐（115 号稿二）
+        self.footerBox = QHBoxLayout()
+        self.footerBox.setContentsMargins(22, 14, 22, 20)
+        self.footerBox.setSpacing(10)
+        self.footerBox.addStretch(1)
+        self.footerBox.addWidget(self.btnCancel)
+        self.footerBox.addWidget(self.btnSave)
+
+        self.rightBox = QVBoxLayout()
+        self.rightBox.setContentsMargins(0, 0, 0, 0)
+        self.rightBox.setSpacing(0)
+        self.rightBox.addWidget(self.hdRow)
+        self.rightBox.addWidget(self.mainHolder, 1)
+        self.rightBox.addLayout(self.footerBox)
+
+        self.rightCol = QWidget(self)
+        self.rightCol.setObjectName("PrefRight")
+        self.rightCol.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.rightCol.setLayout(self.rightBox)
+        rightPalette = self.rightCol.palette()
+        rightPalette.setColor(QPalette.ColorRole.Window, self.colBase)
+        self.rightCol.setPalette(rightPalette)
+
+        self.outerBox = QHBoxLayout()
+        self.outerBox.setContentsMargins(0, 0, 0, 0)
+        self.outerBox.setSpacing(0)
+        self.outerBox.addWidget(self.rail)
+        self.outerBox.addWidget(self.rightCol, 1)
 
         self.setLayout(self.outerBox)
         self.setSizeGripEnabled(True)
@@ -201,9 +313,20 @@ class GuiPreferences(NDialog):
         # Build Form
         self.buildForm()
 
-        # Custom: 按使用频率重排侧栏为四组
+        # Custom: 控件规格（112 §三 / 115 稿二）：右缘一条线、高度统一
+        self._applyControlSpecs()
+
+        # Custom: 按使用频率重排侧栏为四组，再按规格上色
         self._rebuildSidebar()
+        self._styleSidebar()
         self._fitSidebarHeight()
+
+        # Custom: 细滚动条。主窗口那一遍只刷「当时已存在」的滚动条，设置
+        # 对话框是之后才 new 出来的，所以这里对自己再刷一次；滑块颜色仍
+        # 只在 guimain.py 定义，这里一个十六进制都不写。
+        from novelwriter.guimain import applySlimScrollbars
+
+        applySlimScrollbars(self)
 
         # Populate Search
         self.searchCompleter = QCompleter(self.mainForm.labels, self)
@@ -219,17 +342,205 @@ class GuiPreferences(NDialog):
         """Class destructor."""
         logger.debug("Delete: GuiPreferences")
 
+    def _alpha(self, color: QColor, alpha: float) -> QColor:
+        """Custom: a copy of the colour with a new alpha (0..1)."""
+        col = QColor(color)
+        col.setAlphaF(alpha)
+        return col
+
+    def _rgba(self, color: QColor, alpha: float) -> str:
+        """Custom: css rgba() string built from a theme colour."""
+        return f"rgba({color.red()}, {color.green()}, {color.blue()}, {alpha})"
+
+    def _styleSheet(self) -> str:
+        """Custom: the whole page's look, built from five derived colours.
+
+        Two base tones (rail / right), one foreground, and alpha steps of
+        that foreground. Nothing is hard-coded, so a theme switch recolours
+        the whole dialog.
+        """
+        text = self.colText
+        base = self.colBase.name(QColor.NameFormat.HexRgb)
+        rail = self.colRail.name(QColor.NameFormat.HexRgb)
+        border = self._rgba(text, 0.16)
+        bright = self._rgba(text, 0.92)
+        return f"""
+#PrefRail {{ background-color: {rail}; }}
+#PrefRight {{ background-color: {base}; }}
+#PrefRight QAbstractScrollArea, #PrefRight QAbstractScrollArea > QWidget,
+#PrefRight QAbstractScrollArea > QWidget > QWidget {{ background-color: {base}; }}
+#PrefBrand {{ color: {bright}; font-size: 15px; font-weight: 600; }}
+#PrefHeading {{ color: {bright}; font-size: 22px; font-weight: 600; }}
+#PrefGroupLabel {{ color: {self._rgba(text, 0.40)}; font-size: 12px; }}
+#PrefItemLabel {{ color: {bright}; font-size: 13px; }}
+#PrefHelpLabel {{ color: {self._rgba(text, 0.45)}; font-size: 12px; }}
+#PrefUnitLabel {{ color: {self._rgba(text, 0.45)}; font-size: 13px; }}
+#PrefCard {{ background: transparent; border: none; }}
+#PrefRight QLineEdit, #PrefRight QComboBox, #PrefRight QAbstractSpinBox {{
+    min-height: 34px;
+    max-height: 34px;
+    border: 1px solid {border};
+    border-radius: 6px;
+    padding: 0 10px;
+    font-size: 13px;
+    background: {self._rgba(text, 0.02)};
+    color: {bright};
+}}
+/* Custom: 左侧栏的搜索框和右侧的快捷键框也要有框，不然分不清哪块能输入。
+   QKeySequenceEdit 是复合控件，框必须画在它内部的 QLineEdit 上。 */
+#PrefRail QLineEdit {{
+    min-height: 30px;
+    max-height: 30px;
+    border: 1px solid {border};
+    border-radius: 6px;
+    padding: 0 8px;
+    background: {self._rgba(text, 0.02)};
+    color: {bright};
+}}
+#PrefRight QKeySequenceEdit QLineEdit {{
+    min-height: 30px;
+    max-height: 30px;
+    border: 1px solid {border};
+    border-radius: 6px;
+    padding: 0 8px;
+    background: transparent;
+    color: {bright};
+}}
+/* Custom: 下拉框的三角由挂在它上面的 QToolButton 画（见 _applyControlSpecs）。
+   这里只把那个按钮的边框清掉，否则会套上下面的 QToolButton 描边。 */
+#PrefRight QToolButton#PrefComboArrow {{
+    border: none;
+    background: transparent;
+}}
+#PrefRight QLineEdit:hover, #PrefRight QComboBox:hover, #PrefRight QAbstractSpinBox:hover {{
+    border-color: {self._rgba(text, 0.24)};
+    background: {self._rgba(text, 0.04)};
+}}
+#PrefRight QLineEdit:focus, #PrefRight QComboBox:focus {{
+    border-color: {self._rgba(text, 0.36)};
+    background: {self._rgba(text, 0.06)};
+}}
+#PrefRight QLineEdit:disabled, #PrefRight QComboBox:disabled {{
+    color: {self._rgba(text, 0.40)};
+}}
+#PrefRight QPushButton {{
+    border: 1px solid {self._rgba(text, 0.20)};
+    border-radius: 6px;
+    background: transparent;
+    color: {self._rgba(text, 0.75)};
+    padding: 0 14px;
+    font-size: 13px;
+}}
+#PrefRight QToolButton {{
+    border: 1px solid {self._rgba(text, 0.20)};
+    border-radius: 6px;
+    background: transparent;
+    padding: 0;
+}}
+#PrefRight QToolButton::menu-indicator {{ image: none; width: 0; }}
+#PrefRight QPushButton#PrefCancel {{ padding: 0 22px; }}
+#PrefRight QPushButton#PrefSave {{
+    border: none;
+    background: {text.name(QColor.NameFormat.HexRgb)};
+    color: {base};
+    padding: 0 22px;
+    font-weight: 600;
+}}
+"""
+
+    def _styleSidebar(self) -> None:
+        """Custom: nav items and group labels per 115 (item 34 high, 12.5/.55;
+        selected is a .10 rounded block with full-bright text)."""
+        self.sidebar.applySpecStyles(
+            textCol=self._alpha(self.colText, 0.55),
+            hoverCol=self._alpha(self.colText, 0.06),
+            onCol=self._alpha(self.colText, 0.10),
+            textOnCol=self._alpha(self.colText, 1.0),
+            itemHeight=34,
+            itemFontPx=13,
+            groupCol=self._alpha(self.colText, 0.32),
+            groupHeight=34,
+            groupFontPx=11,
+        )
+
+    def _applyControlSpecs(self) -> None:
+        """Custom: unify control sizes so every right edge sits on one line.
+
+        112 §三: inputs and dropdowns 330 wide, spin boxes 88 (unit as a
+        separate label), switches 34x18, small buttons 34 high, colour and
+        icon buttons 34x34. Widths only — no option, default or wording is
+        touched.
+        """
+        # Custom: 一行里并排两个输入框的（如宽度比），两个平分一个控件宽度，
+        # 整行仍收在同一条竖线上。
+        for holder in self.mainForm.findChildren(QWidget):
+            lay = holder.layout()
+            if lay is None:
+                continue
+            edits = [
+                lay.itemAt(i).widget()
+                for i in range(lay.count())
+                if isinstance(lay.itemAt(i).widget(), QLineEdit)
+            ]
+            if len(edits) >= 2:
+                for edit in edits:
+                    edit.setProperty("prefPair", True)
+
+        for widget in self.mainForm.findChildren(QWidget):
+            # Custom: 行尾还挂着按钮的行，输入框让出按钮位（34 + 10），
+            # 整行仍收在同一条控件宽度上。
+            if isinstance(widget.parentWidget(), QAbstractSpinBox):
+                # Custom: 数字框内部的编辑框由数字框自己定宽，别当成普通输入框
+                continue
+            rowW = 232 if widget.property("prefTrailButton") else 276
+            if widget.property("prefPair"):
+                rowW = 160
+            if isinstance(widget, QComboBox):
+                widget.setFixedWidth(rowW)
+                widget.setFixedHeight(34)
+                # Custom: QSS 一接管下拉框，自带的三角箭头就没了；原生画的
+                # 框又去掉（12-29「去掉边框线」）。所以三角自己挂一个按钮，
+                # 点它和点整行都是弹菜单，arrow 只负责看得见。
+                arrow = QToolButton(widget)
+                arrow.setObjectName("PrefComboArrow")
+                arrow.setCursor(Qt.CursorShape.PointingHandCursor)
+                arrow.setIcon(SHARED.theme.getIcon("chevron_down:default"))
+                arrow.setIconSize(QSize(12, 12))
+                arrow.setFixedSize(22, 22)
+                arrow.move(rowW - 28, 6)
+                arrow.clicked.connect(widget.showPopup)
+                widget._prefArrow = arrow
+            elif isinstance(widget, QAbstractSpinBox):
+                widget.setFixedWidth(88)
+                widget.setFixedHeight(34)
+                # Custom: 数字框不再画系统上下按钮，改成纯数字输入：
+                # 圆角 6 的细框里只放数值，滚轮和键盘上下键照样能调。
+                # 这一条只影响外观，取值范围和步长都不动。
+                widget.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+            elif isinstance(widget, QLineEdit):
+                widget.setFixedWidth(rowW)
+            elif isinstance(widget, NSwitch):
+                widget.setSpecAppearance(
+                    34,
+                    18,
+                    # Custom: 开 0.85 的近黑轨道压在米白页面上太重，看着像一块墨。
+                    # 开降到 .40、关 .14，滑块改用页面底色，轨道才有"浅色控件"的样子。
+                    self._alpha(self.colText, 0.40),
+                    self._alpha(self.colText, 0.14),
+                    QColor(self.colBase),
+                )
+            elif isinstance(widget, NIconButton):
+                widget.setFixedSize(34, 34)
+
     def _fitSidebarHeight(self) -> None:
-        """Custom: 把侧栏锁在内容的自然高度与宽度上。
+        """Custom: 把侧栏锁在内容的自然高度上。
 
         侧栏是 QToolBar，放进滚动区后如果允许被压，它会把放不下的项收进
         底部扩展箭头；锁住最小高度，压不下时由滚动区出滚动条，四组十二项
-        始终点得到。宽度方向则相反：QScrollArea 的水平 sizePolicy 是
-        Expanding，会跟表单平分窗口宽度（0.3.0 首包侧栏一度占到 44%），
-        所以锁在栏的自然宽度上，与改前一致。
+        始终点得到。宽度不再按内容撑——左栏是固定 236 的通高栏，滚动区
+        跟着栏宽走，左右两栏之间不留空档。
         """
         self.sidebar.setMinimumHeight(self.sidebar.sizeHint().height())
-        self.sidebarScroll.setFixedWidth(max(170, self.sidebar.sizeHint().width()))
 
     def _rebuildSidebar(self) -> None:
         """Custom: 按使用频率重排侧栏为四组。
@@ -1212,6 +1523,16 @@ class GuiPreferences(NDialog):
             self.tr("关掉后树里不显示这列，右键也不再出现状态相关项。"),
         )
 
+        # Custom: 重要性竖条（130）。它跟状态列不是一回事，单独给一个开关，
+        # 关掉后行尾宽度回收，名称吃满右侧。
+        self.showImportanceColumn = NSwitch(self)
+        self.showImportanceColumn.setChecked(CONFIG.showImportanceColumn)
+        self.mainForm.addRow(
+            self.tr("显示重要性"),
+            self.showImportanceColumn,
+            self.tr("关掉后树里不画重要性竖条，名称随之变长。"),
+        )
+
         # Custom: which side the document viewer (and its panel) sits on
         self.viewPaneSide = NComboBox(self)
         self.viewPaneSide.addItem("左边", "left")
@@ -1662,10 +1983,13 @@ class GuiPreferences(NDialog):
         # Custom: project tree columns
         showActiveCol = self.showActiveColumn.isChecked()
         showStatusCol = self.showStatusColumn.isChecked()
+        showImportanceCol = self.showImportanceColumn.isChecked()
         refreshTree |= CONFIG.showActiveColumn != showActiveCol
         refreshTree |= CONFIG.showStatusColumn != showStatusCol
+        refreshTree |= CONFIG.showImportanceColumn != showImportanceCol
         CONFIG.showActiveColumn = showActiveCol
         CONFIG.showStatusColumn = showStatusCol
+        CONFIG.showImportanceColumn = showImportanceCol
 
         # Finalise
         CONFIG.saveConfig()

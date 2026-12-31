@@ -27,8 +27,8 @@ import logging
 from contextlib import suppress
 from enum import Enum
 
-from PyQt6.QtCore import QModelIndex, QPoint, Qt, pyqtSignal, pyqtSlot
-from PyQt6.QtGui import QAction, QIcon, QMouseEvent, QPalette, QShortcut
+from PyQt6.QtCore import QModelIndex, QPoint, QSize, Qt, pyqtSignal, pyqtSlot
+from PyQt6.QtGui import QAction, QColor, QFont, QIcon, QMouseEvent, QPalette, QShortcut
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -36,7 +36,9 @@ from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMenu,
+    QStackedWidget,
     QStyle,
     QTreeView,
     QTreeWidget,
@@ -63,6 +65,7 @@ from novelwriter.enum import (
     nwStandardButton,
 )
 from novelwriter.extensions.modified import NDialog, NFlatIconButton
+from novelwriter.gui.projrow import L_GROUP, ProjectRowDelegate
 from novelwriter.gui.rowdelegate import RowBandMixin, RowColourDelegate
 from novelwriter.models.itemmodel import ProjectModel, ProjectNode
 from novelwriter.types import (
@@ -77,6 +80,7 @@ from novelwriter.types import (
     QtScrollAlwaysOff,
     QtScrollAsNeeded,
     QtSizeExpanding,
+    QtSizeMinimum,
     QtWidgetShortcut,
 )
 
@@ -206,6 +210,8 @@ class GuiProjectView(QWidget):
         self.projTree.loadModel()
         self.projBar.buildTemplatesMenu()
         self.projBar.buildQuickLinksMenu()
+        self.projBar.refreshTitle()
+        self.projBar.rowStack.setCurrentWidget(self.projBar.normalRow)
         self.projBar.setEnabled(True)
 
     def setTreeFocus(self) -> None:
@@ -290,11 +296,74 @@ class GuiProjectToolBar(QWidget):
         self.setAutoFillBackground(True)
 
         # Widget Label
-        self.viewLabel = QLabel(self.tr("Project Content"), self)
-        self.viewLabel.setFont(SHARED.theme.guiFontB)
-        self.viewLabel.setContentsMargins(0, 0, 0, 0)
-        self.viewLabel.setSizePolicy(QtSizeExpanding, QtSizeExpanding)
-        self.projTree.setAccessibleName(self.viewLabel.text())
+        # Custom: 0.4 左栏不再有「小说工程」这条栏标题（锚 116 §1），换成书名行：
+        # 书名 + 字数 + ⌕ / + / ⋮ 三颗常驻小钮，整行 36 高。
+        self.titleLabel = QLabel(self)
+        self.titleLabel.setContentsMargins(0, 0, 0, 0)
+        self.titleLabel.setSizePolicy(QtSizeExpanding, QtSizeMinimum)
+
+        self.titleCount = QLabel(self)
+        self.titleCount.setContentsMargins(0, 0, 0, 0)
+
+        self.tbFind = NFlatIconButton(self, QSize(12, 12), "search:action", 0.25)
+        self.tbFind.setToolTip(self.tr("在这本小说里找"))
+        self.tbFind.clicked.connect(self.openSearch)
+
+        self.tbAdd = NFlatIconButton(self, QSize(12, 12), "add:add", 0.25)
+        self.tbAdd.setToolTip(self.tr("Add Item"), "Ctrl+N")
+        self.tbAdd.setShortcut("Ctrl+N")
+
+        self.tbMore = NFlatIconButton(self, QSize(12, 12), "more_vertical:default", 0.25)
+        self.tbMore.setToolTip(self.tr("More Options"))
+
+        self.normalRow = QWidget(self)
+        self.normalBox = QHBoxLayout()
+        self.normalBox.addWidget(self.titleLabel, 1)
+        self.normalBox.addSpacing(10)
+        self.normalBox.addWidget(self.titleCount, 0)
+        self.normalBox.addSpacing(10)
+        self.normalBox.addWidget(self.tbFind, 0)
+        self.normalBox.addWidget(self.tbAdd, 0)
+        self.normalBox.addWidget(self.tbMore, 0)
+        self.normalBox.setContentsMargins(12, 0, 13, 0)
+        self.normalBox.setSpacing(6)
+        self.normalRow.setLayout(self.normalBox)
+
+        # 搜索展开态：整行变输入框，左端放大镜，右侧「N 处」，最右 ×
+        self.searchIcon = QLabel(self)
+        self.searchIcon.setPixmap(SHARED.theme.getIcon("search:action").pixmap(13, 13))
+        self.searchIcon.setContentsMargins(0, 0, 0, 0)
+
+        self.searchEdit = QLineEdit(self)
+        self.searchEdit.setPlaceholderText(self.tr("在这本小说里找"))
+        self.searchEdit.setClearButtonEnabled(False)
+        self.searchEdit.textChanged.connect(self._searchChanged)
+
+        self.searchCount = QLabel(self)
+        self.searchCount.setContentsMargins(0, 0, 0, 0)
+
+        self.searchClear = NFlatIconButton(self, QSize(12, 12), "close:action", 0.25)
+        self.searchClear.setToolTip(self.tr("收起搜索"))
+        self.searchClear.clicked.connect(self.closeSearch)
+
+        self.searchRow = QWidget(self)
+        self.searchBox = QHBoxLayout()
+        self.searchBox.addWidget(self.searchIcon, 0)
+        self.searchBox.addSpacing(6)
+        self.searchBox.addWidget(self.searchEdit, 1)
+        self.searchBox.addSpacing(8)
+        self.searchBox.addWidget(self.searchCount, 0)
+        self.searchBox.addSpacing(8)
+        self.searchBox.addWidget(self.searchClear, 0)
+        self.searchBox.setContentsMargins(12, 0, 13, 0)
+        self.searchBox.setSpacing(0)
+        self.searchRow.setLayout(self.searchBox)
+
+        self.rowStack = QStackedWidget(self)
+        self.rowStack.addWidget(self.normalRow)
+        self.rowStack.addWidget(self.searchRow)
+        self.rowStack.setFixedHeight(30)
+        self.rowStack.setContentsMargins(0, 0, 0, 0)
 
         # Quick Links
         self.mQuick = QMenu(self)
@@ -330,11 +399,6 @@ class GuiProjectToolBar(QWidget):
         self.mAddRoot.triggered.connect(self._onAddRootSelected)
         self._buildRootMenu()
 
-        self.tbAdd = NFlatIconButton(self, iSz, "add:add")
-        self.tbAdd.setToolTip(self.tr("Add Item"), "Ctrl+N")
-        self.tbAdd.setShortcut("Ctrl+N")
-        self.tbAdd.setMenu(self.mAdd)
-
         # More Options Menu
         self.mMore = QMenu(self)
 
@@ -361,24 +425,17 @@ class GuiProjectToolBar(QWidget):
         self.aEmptyTrash = qtAddAction(self.mMore, self.tr("Empty Trash"))
         self.aEmptyTrash.triggered.connect(self.projTree.emptyTrash)
 
-        self.tbMore = NFlatIconButton(self, iSz, "more_vertical:default")
-        self.tbMore.setToolTip(self.tr("More Options"))
-        self.tbMore.setMenu(self.mMore)
-
-        # Custom: the expand, collapse and quick link keys are registered in
-        # GuiProjectView, next to the other project tree shortcuts.
+        # Custom: 展开、折叠、定位到这三组快捷键在 GuiProjectView 里注册
         # Assemble
-        self.outerBox = QHBoxLayout()
-        self.outerBox.addWidget(self.viewLabel)
-        # Custom: the quick link and the move up/down buttons are no longer
-        # shown here. All three actions now live in the More Options menu,
-        # so the bar only keeps Add Item and More Options.
-        self.outerBox.addWidget(self.tbAdd)
-        self.outerBox.addWidget(self.tbMore)
-        self.outerBox.setContentsMargins(4, 2, 0, 2)
+        self.tbAdd.setMenu(self.mAdd)
+        self.tbMore.setMenu(self.mMore)
+        self.outerBox = QVBoxLayout()
+        self.outerBox.addWidget(self.rowStack)
+        self.outerBox.setContentsMargins(0, 0, 0, 0)
         self.outerBox.setSpacing(0)
 
         self.setLayout(self.outerBox)
+        self._applyRowFonts()
         self.updateTheme(init=True)
 
         logger.debug("Ready: GuiProjectToolBar")
@@ -394,6 +451,11 @@ class GuiProjectToolBar(QWidget):
         if not init:
             self.tbAdd.refreshTheme()
             self.tbMore.refreshTheme()
+            self.tbFind.refreshTheme()
+            self.searchClear.refreshTheme()
+
+        self._applyRowFonts()
+        self.searchIcon.setPixmap(SHARED.theme.getIcon("search:action").pixmap(13, 13))
 
         self.aAddScene.setIcon(SHARED.theme.getIcon("prj_scene:scene"))
         self.aAddChap.setIcon(SHARED.theme.getIcon("prj_chapter:chapter"))
@@ -410,6 +472,104 @@ class GuiProjectToolBar(QWidget):
         """Clear dynamic content on the tool bar."""
         self.mQuick.clear()
         self.mTemplates.clearMenu()
+        self.titleLabel.setText("")
+        self.titleCount.setText("")
+
+    ##
+    #  Title Row (0.4)
+    ##
+
+    def _applyRowFonts(self) -> None:
+        """书名行与搜索行的字号、颜色，跟着主题走。"""
+        base = self.palette().color(QPalette.ColorRole.WindowText)
+
+        fontTitle = QFont(QApplication.font())
+        fontTitle.setPixelSize(14)
+        fontTitle.setWeight(QFont.Weight.DemiBold)
+        self.titleLabel.setFont(fontTitle)
+
+        fontCount = QFont(QApplication.font())
+        fontCount.setPixelSize(10)
+        self.titleCount.setFont(fontCount)
+
+        faded = QColor(base)
+        faded.setAlphaF(0.40)
+        self.titleCount.setStyleSheet(f"color: rgba({faded.red()},{faded.green()},{faded.blue()},{faded.alphaF():.3f});")
+
+        fontSearch = QFont(QApplication.font())
+        fontSearch.setPixelSize(12)
+        self.searchEdit.setFont(fontSearch)
+
+        fontSearchCount = QFont(QApplication.font())
+        fontSearchCount.setPixelSize(10)
+        self.searchCount.setFont(fontSearchCount)
+        self.searchCount.setStyleSheet(self.titleCount.styleSheet())
+
+        soft = QColor(base)
+        soft.setAlphaF(0.18)
+        self.searchEdit.setStyleSheet(
+            "QLineEdit {"
+            f" border: 1px solid rgba({soft.red()},{soft.green()},{soft.blue()},{soft.alphaF():.3f});"
+            " border-radius: 4px; background: transparent; padding: 0 8px; margin-left: 10px;"
+            "}"
+        )
+        self.searchEdit.setFixedHeight(24)
+
+        # 书名行与搜索行的底色跟左栏一致
+        for widget in (self, self.normalRow, self.searchRow):
+            widget.setAutoFillBackground(False)
+
+    def refreshTitle(self) -> None:
+        """书名行：项目名 + 总字数。"""
+        if not SHARED.hasProject:
+            self.clearContent()
+            return
+        name = SHARED.project.data.name or self.tr("未命名")
+        self.titleLabel.setText(name)
+        self.titleLabel.setToolTip(name)
+        self.titleCount.setText(self._projectWords())
+        self.searchEdit.setPlaceholderText(self.tr("在这本小说里找"))
+
+    def _projectWords(self) -> str:
+        """全书字数，按「万」给一位小数。
+
+        Custom: 中文口径下累加字符数（charCount），不是上游的词数，否则整本
+        五万多字的小说只会显示一千多。
+        """
+        words = 0
+        try:
+            for node in SHARED.project.tree.nodes.values():
+                item = node.item
+                words += (item.charCount or 0) if CONFIG.useCharCount else (item.wordCount or 0)
+        except Exception:  # 工程还没装好时，书名行不该因此崩掉
+            words = 0
+        if words >= 10000:
+            return f"{words / 10000:.1f} 万字"
+        return f"{words} 字"
+
+    @pyqtSlot()
+    def openSearch(self) -> None:
+        """整行变成搜索输入框。"""
+        self.rowStack.setCurrentWidget(self.searchRow)
+        self.searchEdit.setFocus(Qt.FocusReason.ShortcutFocusReason)
+        self.searchEdit.selectAll()
+
+    @pyqtSlot()
+    def closeSearch(self) -> None:
+        """收起搜索：清空条件、退回书名行。"""
+        self.searchEdit.blockSignals(True)
+        self.searchEdit.clear()
+        self.searchEdit.blockSignals(False)
+        self.projTree.setSearchText("")
+        self.rowStack.setCurrentWidget(self.normalRow)
+        self.searchCount.setText("")
+
+    @pyqtSlot(str)
+    def _searchChanged(self, text: str) -> None:
+        """边打边筛，右侧给命中数。"""
+        self.projTree.setSearchText(text)
+        hits = self.projTree.searchHitCount
+        self.searchCount.setText(f"{hits} 处" if text.strip() else "")
 
     @pyqtSlot()
     def openQuickLinks(self) -> None:
@@ -522,6 +682,9 @@ class GuiProjectToolBar(QWidget):
 class GuiProjectTree(RowBandMixin, QTreeView):
     """GUI: Project View Tree."""
 
+    # Custom: 活动行的底与竖条由 ProjectRowDelegate 自己画，这里不再铺主题强调色
+    accentFill = False
+
     def __init__(self, projView: GuiProjectView) -> None:
         super().__init__(parent=projView)
 
@@ -537,16 +700,22 @@ class GuiProjectTree(RowBandMixin, QTreeView):
         self.trInactive = trConst(nwLabels.ACTIVE_NAME[False])
 
         # Tree Settings
-        iPx = SHARED.theme.baseIconHeight
-
+        # Custom: 0.4 的树是纯文字 + 自己算的缩进，没有图标、没有展开箭头，
+        # 行高还按类型不同（分组 26、其余 29），所以这几项都得关掉。
         self.setIconSize(SHARED.theme.baseIconSize)
         self.setFrameStyle(QFrame.Shape.NoFrame)
-        self.setUniformRowHeights(True)
+        self.setUniformRowHeights(False)
         self.setAllColumnsShowFocus(True)
+        # Custom: 分组行的开合统一由 _onDoubleClick 处理（见下）。这里必须关掉
+        # Qt 内建的双击展开，否则一次双击被 toggle 两次，根目录看着像没反应。
         self.setExpandsOnDoubleClick(False)
         self.setAutoExpandDelay(1000)
         self.setHeaderHidden(True)
-        self.setIndentation(iPx)
+        self.setIndentation(0)
+        self.setRootIsDecorated(False)
+        self.setTreePosition(-1)
+        self._searchText = ""
+        self._searchHits = 0
 
         # Allow Move by Drag & Drop
         self.setDragEnabled(True)
@@ -564,10 +733,13 @@ class GuiProjectTree(RowBandMixin, QTreeView):
         self.doubleClicked.connect(self._onDoubleClick)
         self.collapsed.connect(self._onNodeCollapsed)
         self.expanded.connect(self._onNodeExpanded)
+        # Custom: 分组行的开合回到源程序的样子——双击展开／收起。
+        # 单击只负责选中，避免点一下就误开一层。
 
         # Set custom settings
         self.initViewport()
-        self._rowDelegate = RowColourDelegate(self, self._rowHandle, lambda: self._actHandle)
+        # Custom: 0.4 的行画法（分组 / 章 / 场景 / 卡片），口径见锚 116 与稿八
+        self._rowDelegate = ProjectRowDelegate(self, self._rowHandle, lambda: self._actHandle)
 
         logger.debug("Ready: GuiProjectTree")
 
@@ -599,6 +771,69 @@ class GuiProjectTree(RowBandMixin, QTreeView):
         if (indexes := self.selectedIndexes()) and (node := self._getNode(indexes[0])):
             return node.item.itemHandle
         return None
+
+    ##
+    #  Search (0.4)
+    ##
+
+    @property
+    def searchText(self) -> str:
+        """The current in-tree search text."""
+        return self._searchText
+
+    @property
+    def searchHitCount(self) -> int:
+        """How many rows the current search matched."""
+        return self._searchHits
+
+    def setSearchText(self, text: str) -> None:
+        """Filter the tree in place; an empty string restores every row."""
+        value = (text or "").strip()
+        if value == self._searchText:
+            return
+        self._searchText = value
+        self._searchHits = 0
+        self._applySearchFilter()
+        if viewport := self.viewport():  # pragma: no branch
+            viewport.repaint()
+
+    def _applySearchFilter(self) -> None:
+        """Hide rows that miss, keep the groups that lead to a hit."""
+        model = self._getModel()
+        if model is None:
+            return
+        needle = self._searchText.lower()
+        self.blockSignals(True)
+        self._filterRows(model, self.rootIndex(), needle)
+        self.blockSignals(False)
+
+    def _filterRows(self, model, parent: QModelIndex, needle: str) -> bool:  # noqa: ANN001
+        """Return True when this subtree keeps at least one visible row."""
+        keeps = False
+        for row in range(model.rowCount(parent)):
+            index = model.index(row, 0, parent)
+            node = self._getNode(index)
+            if node is None:
+                continue
+            name = (node.item.itemName or "").lower()
+            hit = bool(needle) and needle in name
+            childKeeps = self._filterRows(model, index, needle)
+
+            if not needle:
+                visible = True
+            elif node.item.isRootType():
+                # 书稿根不参与筛选：卷/章还得有落点
+                visible = True
+            else:
+                visible = hit or childKeeps
+
+            self.setRowHidden(row, parent, not visible)
+            if needle and childKeeps and not self.isExpanded(index):
+                self.setExpanded(index, True)
+            if hit and needle and not node.item.isRootType():
+                self._searchHits += 1
+            keeps = keeps or visible
+        return keeps
 
     ##
     #  Module Internal Methods
@@ -635,13 +870,29 @@ class GuiProjectTree(RowBandMixin, QTreeView):
 
         self.applyColumnVisibility()
         self.restoreExpandedState()
+        self._expandNovelRoots()
+
+    def _expandNovelRoots(self) -> None:
+        """Custom: 书稿根保持展开，卷/章一进来就能看到；它本身仍占一行，
+        因为新建卷、拖章进卷都要有落点。
+        """
+        model = self._getModel()
+        if model is None:
+            return
+        root = self.rootIndex()
+        for row in range(model.rowCount(root)):
+            index = model.index(row, 0, root)
+            node = self._getNode(index)
+            if node is not None and node.item.isRootType() and node.item.itemClass.name == "NOVEL":
+                self.setExpanded(index, True)
 
     def applyColumnVisibility(self) -> None:
-        """Custom: show or hide the Active and Status columns based on the
-        two switches in Preferences > Advanced.
+        """Custom: 0.4 只留第 0 列。数量、勾选态、状态都由行自己画在第 0 列里，
+        其余三列只当数据源，不占宽度。
         """
-        self.setColumnHidden(ProjectNode.C_ACTIVE, not CONFIG.showActiveColumn)
-        self.setColumnHidden(ProjectNode.C_STATUS, not CONFIG.showStatusColumn)
+        self.setColumnHidden(ProjectNode.C_COUNT, True)
+        self.setColumnHidden(ProjectNode.C_ACTIVE, True)
+        self.setColumnHidden(ProjectNode.C_STATUS, True)
 
     def restoreExpandedState(self) -> None:
         """Expand all nodes that were previously expanded."""
@@ -923,7 +1174,12 @@ class GuiProjectTree(RowBandMixin, QTreeView):
         """Overload mousePressEvent to clear selection if clicking the
         mouse in a blank area of the tree view, and to load a document
         for viewing if the user middle-clicked.
+
+        Custom: 分组行的折叠三角是真控件的一部分（0.3.1 点一下就开合），
+        这里按下时就判命中，命中就直接开合、不再走选中。
         """
+        if event.button() == QtMouseLeft and self._onArrowHit(event.pos()):
+            return
         super().mousePressEvent(event)
         if event.button() == QtMouseLeft:
             if not self.indexAt(event.pos()).isValid():
@@ -934,6 +1190,24 @@ class GuiProjectTree(RowBandMixin, QTreeView):
             and node.item.isFileType()
         ):
             self.projView.openDocumentRequest.emit(node.item.itemHandle, nwDocMode.VIEW, "", False)
+
+    def _onArrowHit(self, pos) -> bool:  # noqa: ANN001
+        """Custom: 点是不是落在分组行的折叠三角上；命中就开合."""
+        index = self.indexAt(pos)
+        if not index.isValid():
+            return False
+        node = self._getNode(index)
+        if node is None or not node.children:
+            return False
+        if self._rowDelegate.kindOf(index) != "group":
+            return False
+        rect = self.visualRect(index)
+        x0 = rect.left() + L_GROUP - 3
+        x1 = rect.left() + L_GROUP + 9 + 5
+        if not (x0 <= pos.x() <= x1):
+            return False
+        self.setExpanded(index, not self.isExpanded(index))
+        return True
 
     def _rowHandle(self, index: QModelIndex) -> str | None:
         """Custom: the document handle behind a tree row."""
@@ -1007,12 +1281,27 @@ class GuiProjectTree(RowBandMixin, QTreeView):
         """Expand all nodes from index."""
         self.expandRecursively(index)
 
+    def expandRecursively(self, index: QModelIndex) -> None:
+        """Custom: 展开 index 及其全部子孙。
+
+        0.4 换成模型/视图之后这个方法漏了定义，右键「展开全部」与双击开合
+        都会 AttributeError，这里补上。
+        """
+        self.setExpanded(index, True)
+        if (model := self._getModel()) and (node := model.node(index)):
+            for child in node.allChildren():
+                self.setExpanded(model.indexFromNode(child), True)
+
     @pyqtSlot(QModelIndex)
     def collapseFromIndex(self, index: QModelIndex) -> None:
         """Collapse all nodes from index."""
         if (model := self._getModel()) and (node := model.node(index)):
             for child in node.allChildren():
                 self.setExpanded(model.indexFromNode(child), False)
+        # Custom: 连自己这一层也收起来。只收子孙的话，右键「全部折叠」看着
+        # 跟没反应一样——列表还铺在那儿（船长 12-29 亲自点的就是这个）。
+        if index.isValid():
+            self.setExpanded(index, False)
 
     @pyqtSlot()
     def processDeleteRequest(self, handles: list[str] | None = None, askFirst: bool = True) -> None:
@@ -1104,12 +1393,20 @@ class GuiProjectTree(RowBandMixin, QTreeView):
     def _onDoubleClick(self, index: QModelIndex) -> None:
         """Capture a double-click event and either request the document
         for editing if it is a file, or expand/close the node if not.
+
+        Custom: 分组行双击整枝开合（船长 12-29：「根目录双击都是展开的，
+        再次双击合并」）。展开要连子孙一起铺开，折叠要连子孙的展开态一起
+        复位，否则收起来再开还是散的。
         """
         if node := self._getNode(index):
             if node.item.isFileType():
                 self.projView.openDocumentRequest.emit(node.item.itemHandle, nwDocMode.EDIT, "", True)
-            else:
-                self.setExpanded(index, not self.isExpanded(index))
+            elif self.isExpanded(index):
+                self.collapseFromIndex(index)
+                self.setExpanded(index, False)
+            elif (model := self._getModel()) and model.rowCount(index) > 0:
+                self.expandRecursively(index)
+                self.setExpanded(index, True)
 
     @pyqtSlot(QModelIndex)
     def _onNodeCollapsed(self, index: QModelIndex) -> None:
@@ -1303,7 +1600,7 @@ class _TreeContextMenu(QMenu):
         if CONFIG.showActiveColumn:
             self._itemActive()
             hasItemActions = True
-        if CONFIG.showStatusColumn:
+        if CONFIG.showStatusColumn or CONFIG.showImportanceColumn:
             self._itemStatusImport(True)
             hasItemActions = True
         if hasItemActions:
@@ -1440,10 +1737,16 @@ class _TreeContextMenu(QMenu):
 
     def _itemStatusImport(self, multi: bool) -> None:
         """Add actions for changing status or importance."""
-        if not CONFIG.showStatusColumn:
-            # Custom: the column is hidden, so the menu entries go with it
+        # Custom: 状态与重要性现在各有一个开关（130）。原来这里只看状态列，
+        # 关掉状态列会把重要性一起锁掉，等于关一个开关坏另一个功能；
+        # 两份菜单各按自己的开关走，两边都关才整体不出。
+        showStatus = bool(CONFIG.showStatusColumn)
+        showImport = bool(CONFIG.showImportanceColumn)
+        if not (showStatus or showImport):
             return
         if self._item.isNovelLike():
+            if not showStatus:
+                return
             menu = qtAddMenu(self, self.tr("Set Status to ..."))
             current = self._item.itemStatus
             for key, entry in SHARED.project.data.itemStatus.iterItems():
@@ -1459,6 +1762,8 @@ class _TreeContextMenu(QMenu):
             action = qtAddAction(menu, self.tr("Manage Labels ..."))
             action.triggered.connect(qtLambda(self._view.projectSettingsRequest.emit, GuiProjectSettings.PAGE_STATUS))
         else:
+            if not showImport:
+                return
             menu = qtAddMenu(self, self.tr("Set Importance to ..."))
             current = self._item.itemImport
             for key, entry in SHARED.project.data.itemImport.iterItems():
@@ -1741,4 +2046,7 @@ class GuiMoveItem(NDialog):
                 return True
             parent = parent.parent()
         return False
+
+
+
 

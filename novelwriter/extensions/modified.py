@@ -53,6 +53,7 @@ from PyQt6.QtWidgets import (
 )
 
 from novelwriter import CONFIG, SHARED
+from novelwriter.common import tintWindowCaption
 from novelwriter.enum import nwStandardButton
 from novelwriter.types import (
     QtAlignCenter,
@@ -82,6 +83,11 @@ logger = logging.getLogger(__name__)
 
 class NDialog(QDialog):
     """Custom: Modified QDialog."""
+
+    def showEvent(self, event) -> None:  # noqa: N802, ANN001
+        """Custom: 标题栏跟着对话框底色调，别让系统冷灰横在上面。"""
+        super().showEvent(event)
+        tintWindowCaption(self, self.palette().color(QPalette.ColorRole.Window))
 
     def softDelete(self) -> None:
         """Since calling deleteLater is sometimes not safe from Python,
@@ -157,10 +163,28 @@ class NFontDialog(QFontDialog):
             self.btnCancel.clicked.connect(self.reject)
 
             dlgBox.clear()
-            dlgBox.addButton(self.btnOk, QtRoleAccept)
+            # Custom: 键序照 UI 规范——次键在左、主键在右。
+            # QDialogButtonBox 在 Windows 下按 WinLayout 排（主键在左），
+            # 这里取它内部的横排手动重排，不再依赖平台默认。
             dlgBox.addButton(self.btnCancel, QtRoleReject)
+            dlgBox.addButton(self.btnOk, QtRoleAccept)
+            if (inner := dlgBox.layout()) is not None:
+                inner.removeWidget(self.btnOk)
+                inner.removeWidget(self.btnCancel)
+                inner.addWidget(self.btnCancel)
+                inner.addWidget(self.btnOk)
 
         logger.debug("Ready: NFontDialog")
+
+    def showEvent(self, event) -> None:  # noqa: N802, ANN001
+        """Custom: 字体框也要染标题栏。
+
+        这个类是直接继承 QFontDialog 的，没走 NDialog 那条 showEvent，
+        所以深色主题下窗口顶上会横一条系统白，跟底下的深色内容断开
+        （船长 2026-12-29 圈出来的就是这一条）。
+        """
+        super().showEvent(event)
+        tintWindowCaption(self, self.palette().color(QPalette.ColorRole.Window))
 
     def __del__(self) -> None:  # pragma: no cover
         """Class destructor."""
@@ -457,7 +481,7 @@ class NFlatIconButton(QToolButton):
     A flat icon-only tool button.
     """
 
-    __slots__ = ("_icon", "_iconToggle")
+    __slots__ = ("_dim", "_dimHover", "_icon", "_iconToggle")
 
     def __init__(self, parent: QWidget, iconSize: QSize, icon: str, padding: float = 0.23) -> None:
         super().__init__(parent=parent)
@@ -467,9 +491,21 @@ class NFlatIconButton(QToolButton):
         self.setFixedSize(round(iconSize.width() * (1 + 2 * padding)), round(iconSize.height() * (1 + 2 * padding)))
         self._icon = icon
         self._iconToggle = icon.startswith("toggle-")
+        self._dim = 0.0
+        self._dimHover = 1.0
         self.setCheckable(self._iconToggle)
         if icon:  # pragma: no branch
             self.setThemeIcon(icon)
+
+    def setDimOpacity(self, normal: float, hover: float = 0.62) -> None:
+        """Custom: 常态下按给定不透明度淡画图标（悬停或选中时抬起）。
+
+        船长 2026-12-29「颜色不一致 这两边图标」「都用淡颜色」：格式条
+        左段是字形（0.38/0.62 两档），右段图标原本全不透明，两半分家。
+        """
+        self._dim = max(0.0, min(normal, 1.0))
+        self._dimHover = max(0.0, min(hover, 1.0))
+        self.update()
 
     def setThemeIcon(self, icon: str) -> None:
         """Set an icon from the current theme."""
@@ -511,6 +547,9 @@ class NFlatIconButton(QToolButton):
             y = rect.y() + (rect.height() - size.height()) // 2
             mode = QtIconNormal if self.isEnabled() else QtIconDisabled
             state = QtIconOn if self.isChecked() else QtIconOff
+            if self._dim:
+                hovered = bool(opt.state & QtMouseOver)
+                painter.setOpacity(self._dimHover if (hovered or self.isChecked()) else self._dim)
             icon.paint(painter, x, y, size.width(), size.height(), QtAlignCenter, mode, state)
 
 
@@ -657,7 +696,21 @@ class NSplitterHandle(QSplitterHandle):
         self.update()
 
     def paintEvent(self, event: QPaintEvent | None) -> None:
-        """Paint the handle in the highlight colour when active."""
+        """Custom: 激活时只画一条 1px 的中性细线。
+
+        原来是把整条 handle 填成 Highlight（深色主题下是一块青蓝），船长
+        2026-12-29 的口径是「伸缩栏没有选中态，干净一些，不抢视线」——
+        所以不填色、不做选中态，只留一条看得见的分界，鼠标形状照旧提示
+        可以拖。
+        """
         if self._active:
             painter = QPainter(self)
-            painter.fillRect(self.rect(), self.palette().color(QPalette.ColorRole.Highlight))
+            _ink = self.palette().color(QPalette.ColorRole.WindowText)
+            _ink.setAlpha(46)
+            _rect = self.rect()
+            if self.orientation() == Qt.Orientation.Horizontal:
+                _x = _rect.x() + (_rect.width() - 1) // 2
+                painter.fillRect(_x, _rect.y(), 1, _rect.height(), _ink)
+            else:
+                _y = _rect.y() + (_rect.height() - 1) // 2
+                painter.fillRect(_rect.x(), _y, _rect.width(), 1, _ink)

@@ -317,10 +317,12 @@ class Config:
         "searchProjWord",
         "searchRegEx",
         "searchWord",
+        "shelfView",
         "showActiveColumn",
         "showDetailsPanel",
         "showEditToolBar",
         "showFullPath",
+        "showImportanceColumn",
         "showMultiSpaces",
         "showSessionTime",
         "showStatusColumn",
@@ -429,10 +431,15 @@ class Config:
         self.lastNotes = "0x0"  # The latest release notes that have been shown
         self.nativeFont = True  # Use native font dialog
         self.goalInFocusMode = False  # Show project goal when in focus mode
-        self.useCharCount = False  # Use character count as primary count
+        # Custom: 中文写作按字数统计才是作者的口径（上游默认按英文单词数，
+        # 中文整段会被算成很少几个词，树上显示的数字完全对不上——船长
+        # 2026-12-29「字数统计不对」）。默认改为字符数优先。
+        self.useCharCount = True  # Use character count as primary count
         self.countUnit = "words"  # Primary count unit
         self.vimMode = False  # Enable Vim mode
         self.rtlMode = False  # RTL layout, from the language or the forced setting
+        # Custom: 进场页书架区的排法，cover 封面视图 / list 列表视图
+        self.shelfView = "cover"
 
         # Icons
         self.iconTheme = DEF_ICONS  # Icons theme
@@ -539,6 +546,8 @@ class Config:
         # Custom: hide the Active / Status columns of the project tree
         self.showActiveColumn = True
         self.showStatusColumn = True
+        # Custom: 行内那根重要性竖条也归用户管（130）。默认开，等于今天看到的画面
+        self.showImportanceColumn = True
         # Custom: user-defined shortcuts for focus and full screen mode
         self.focusShortcut = "F8"
         self.fullScreenShortcut = "F11"
@@ -1127,6 +1136,9 @@ class Config:
         self.showDetailsPanel = parser.getBool(sec, "showDetailsPanel", self.showDetailsPanel)
         self.showActiveColumn = parser.getBool(sec, "showActiveColumn", self.showActiveColumn)
         self.showStatusColumn = parser.getBool(sec, "showStatusColumn", self.showStatusColumn)
+        self.showImportanceColumn = parser.getBool(
+            sec, "showImportanceColumn", self.showImportanceColumn
+        )
         self.focusShortcut = parser.getStr(sec, "focusShortcut", self.focusShortcut)
         self.fullScreenShortcut = parser.getStr(sec, "fullScreenShortcut", self.fullScreenShortcut)
         self.openDocAtTop = parser.getBool(sec, "openDocAtTop", self.openDocAtTop)
@@ -1150,6 +1162,9 @@ class Config:
         self.searchProjCase = parser.getBool(sec, "searchProjCase", self.searchProjCase)
         self.searchProjWord = parser.getBool(sec, "searchProjWord", self.searchProjWord)
         self.searchProjRegEx = parser.getBool(sec, "searchProjRegEx", self.searchProjRegEx)
+        # Custom: 只认封面视图与列表视图；早先存过 "shelf" 的当封面视图
+        shelfView = parser.getStr(sec, "shelfView", self.shelfView)
+        self.shelfView = "list" if shelfView == "list" else "cover"
 
         # Check Values
         # ============
@@ -1286,6 +1301,7 @@ class Config:
             "showDetailsPanel": self.showDetailsPanel,
             "showActiveColumn": self.showActiveColumn,
             "showStatusColumn": self.showStatusColumn,
+            "showImportanceColumn": self.showImportanceColumn,
             "focusShortcut": self.focusShortcut,
             "fullScreenShortcut": self.fullScreenShortcut,
             "openDocAtTop": self.openDocAtTop,
@@ -1309,6 +1325,7 @@ class Config:
             "searchProjCase": self.searchProjCase,
             "searchProjWord": self.searchProjWord,
             "searchProjRegEx": self.searchProjRegEx,
+            "shelfView": self.shelfView,
         }
 
         # Write config file

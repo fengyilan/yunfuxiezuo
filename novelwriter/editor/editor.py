@@ -72,7 +72,7 @@ from PyQt6.QtGui import (
     QTextOption,
     QWheelEvent,
 )
-from PyQt6.QtWidgets import QApplication, QFrame, QMenu, QTextEdit, QWidget
+from PyQt6.QtWidgets import QApplication, QFrame, QHBoxLayout, QMenu, QTextEdit, QWidget
 
 from novelwriter import CONFIG, SHARED
 from novelwriter.common import (
@@ -385,6 +385,39 @@ class GuiDocEditor(QTextEdit):
         self.docFooter = GuiDocEditFooter(self)
         self.docSearch = GuiDocEditSearch(self)
         self.docToolBar = GuiDocToolBar(self)
+        # Custom: 2026-12-29 格式条改成标题条下方常显的一行（像 Word 顶部）：
+        # 鼠标离开也还在，格式点一下就生效，不必每次点开再选。
+        self.fmtBar = QFrame(self)
+        self.fmtBar.setObjectName("fmtBar")
+        self._fmtBarBox = QHBoxLayout(self.fmtBar)
+        self._fmtBarBox.setContentsMargins(8, 1, 8, 1)
+        self._fmtBarBox.setSpacing(0)
+        self.docToolBar.setFlatCard(True)
+        self.docToolBar.setVisible(True)
+        self._fmtStrip = self.docHeader.fmtStrip
+        self._fmtStrip.setParent(self.fmtBar)
+        self._fmtBarBox.addWidget(self._fmtStrip)
+        _fmtRule = QFrame(self.fmtBar)
+        _fmtRule.setFrameShape(QFrame.Shape.VLine)
+        _fmtRule.setFrameShadow(QFrame.Shadow.Plain)
+        _fmtRule.setFixedHeight(16)
+        # Custom: 这条竖线跟着两段图标一起压淡（船长 2026-12-29「都用淡颜色」）。
+        _rulePal = _fmtRule.palette()
+        _ruleEdge = _rulePal.color(QPalette.ColorRole.WindowText)
+        _ruleEdge.setAlphaF(0.28)
+        _rulePal.setColor(QPalette.ColorRole.WindowText, _ruleEdge)
+        _fmtRule.setPalette(_rulePal)
+        self._fmtBarBox.addSpacing(6)
+        self._fmtBarBox.addWidget(_fmtRule)
+        self._fmtBarBox.addWidget(self.docToolBar)
+        # Custom: 格式条这张小卡片要跟着主题走（船长 2026-12-29「深海成了浅色」
+        # 那张黑块就是底色在启动时取死、切主题不刷新）。样式统一在
+        # _refreshFmtBarStyle 里按当前语法主题重算，切主题时由 updateSyntaxColors 调。
+        self._refreshFmtBarStyle()
+        self.fmtBar.setVisible(False)
+        # Custom: 记住上一次的展开状态，切到新页面时跟着走。默认展开；
+        # 构造时 CONFIG 还没加载完，这里不能直接读配置项。
+        self.fmtBarOn = True
 
         # Connect Widget Signals
         self.docHeader.closeDocumentRequest.connect(self._closeCurrentDocument)
@@ -393,11 +426,16 @@ class GuiDocEditor(QTextEdit):
         self.docHeader.toggleFocusModeRequest.connect(self.toggleFocusModeRequest)
         self.docHeader.toggleSearchRequest.connect(self.toggleSearch)
         self.docHeader.toggleToolBarRequest.connect(self._toggleToolBarVisibility)
+        # Custom: 0.4 顶条格式组与 ▤ 浮层
+        self.docHeader.requestDocAction.connect(self.docAction)
+        self.docHeader.requestZoom.connect(self._zoomByStep)
+        self.docHeader.requestFormatMenu.connect(self._showToolBarPopup)
+        self.docHeader.toggleFormatBar.connect(self._toggleFormatBar)
         self.docFooter.zoomInRequest.connect(self.zoomIn)
         self.docFooter.zoomOutRequest.connect(self.zoomOut)
         self.docFooter.zoomResetRequest.connect(self.zoomReset)
         self.docFooter.editOptionsChanged.connect(self._editOptionsChanged)
-        self.docToolBar.requestDocAction.connect(self.docAction)
+        self.docToolBar.requestDocAction.connect(self._toolBarDocAction)
 
         # Context Menu
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -567,7 +605,11 @@ class GuiDocEditor(QTextEdit):
         self.setDocumentChanged(False)
         self.docHeader.clearHeader()
         self.docFooter.setHandle(self._docHandle)
-        self.docToolBar.setVisible(False)
+        # Custom: 位子腾空后格式条必须收（C-003）。显隐仍只认 updateDocMargins
+        # 那一处来源（fmtBarOn + 有文档），这里不另写判断，只让它立刻跑一遍——
+        # 原来靠 resizeEvent 顺带纠正，可关文档时窗口尺寸不变，条就一直挂在
+        # 空位子上（84efc52 上实测 fmtBar.isVisible() 仍为 True）。
+        self.updateDocMargins()
 
         self._timerCheck.stop()
         self._timerTextCheck.stop()
@@ -595,7 +637,28 @@ class GuiDocEditor(QTextEdit):
         self.docHeader.updateTheme()
         self.docFooter.updateTheme()
         self.docToolBar.updateTheme()
+        self._refreshFmtBarStyle()
         self._scheduleFullBlockRefresh()
+
+    def _refreshFmtBarStyle(self) -> None:
+        """Custom: 格式条的底与边跟着当前主题重算。
+
+        深色主题下是深底浅框，浅色主题下是浅底深框，不再是启动时那一块
+        取死的黑卡片。切主题走 updateSyntaxColors -> 这里。
+        """
+        _syntax = getattr(SHARED, "theme", None)
+        _syntax = getattr(_syntax, "syntaxTheme", None)
+        if _syntax is not None:
+            _base = _syntax.back
+            _ink = _syntax.text
+        else:
+            _base = self.palette().color(QPalette.ColorRole.Base)
+            _ink = self.palette().color(QPalette.ColorRole.WindowText)
+        self.fmtBar.setStyleSheet(
+            "QFrame#fmtBar { background: %s; border: 1px solid rgba(%d,%d,%d,0.22);"
+            " border-radius: 6px; }"
+            % (_base.name(), _ink.red(), _ink.green(), _ink.blue())
+        )
 
     def updateSyntaxColors(self) -> None:
         """Update the syntax highlighting theme."""
@@ -616,6 +679,8 @@ class GuiDocEditor(QTextEdit):
         self.docHeader.matchColors()
         self.docFooter.matchColors()
         self._hoverCard.updateTheme()
+        # Custom: 主题一换，格式条的底与边跟着换（不然浅色主题下还是块黑卡片）
+        self._refreshFmtBarStyle()
 
         self._lineColor = syntax.line
 
@@ -700,6 +765,11 @@ class GuiDocEditor(QTextEdit):
             self.clearEditor()
 
         self._initVimMode()
+
+        # Custom: 格式条默认展开，跟着标题条一起现身（位子空着时不挂）
+        self.fmtBar.setVisible(self.fmtBarOn and self.docHandle is not None)
+        self.docHeader.styleButton.setChecked(self.fmtBarOn)
+        self.updateDocMargins()
 
     def applyMarkupHiding(self) -> None:
         """Re-apply the markup hiding setting on the open document
@@ -1040,7 +1110,8 @@ class GuiDocEditor(QTextEdit):
         # stray Ctrl+Z used to revert every list indent in the project.
         self.refreshBlockAlignment()
         self._qDocument.clearUndoRedoStacks()
-        self.docToolBar.setVisible(CONFIG.showEditToolBar)
+        self.docToolBar.setVisible(True)
+        self.fmtBar.setVisible(self.fmtBarOn and self.docHandle is not None)
         if self._vimMode:
             self._vimMode.setVimMode(nwVimMode.NORMAL)
 
@@ -1151,6 +1222,13 @@ class GuiDocEditor(QTextEdit):
         wW = self.width()
         wH = self.height()
 
+        # Custom: 格式条的显隐只认 fmtBarOn 一个来源，任何路径把它藏了，
+        # 下一帧这里都会纠正回来（切页面、聚焦、设置变更都会走这里）。
+        # 位子腾空（没打开文档）时也不挂这条，空位子只留空底色。
+        _wantBar = self.fmtBarOn and not SHARED.focusMode and self.docHandle is not None
+        if self.fmtBar.isVisible() != _wantBar:
+            self.fmtBar.setVisible(_wantBar)
+
         vBar = self.verticalScrollBar()
         sW = vBar.width() if vBar and vBar.isVisible() else 0
 
@@ -1169,11 +1247,17 @@ class GuiDocEditor(QTextEdit):
         fY = wH - fH - tB - sH
         self.docHeader.setGeometry(tB, tB, tW, tH)
         self.docFooter.setGeometry(tB, fY, tW, fH)
-        if CONFIG.rtlMode:
-            dW = self.docToolBar.sizeHint().width()
-            self.docToolBar.move(wW - dW, tH)
-        else:
-            self.docToolBar.move(0, tH)
+        # Custom: 格式条升到标题条同一行、整条左右居中（船长 2026-12-29
+        # 「顶上去，在一行 左右居中」），不再另占正文上方的一行。
+        if self.fmtBar.isVisible():
+            _bW = min(self.fmtBar.sizeHint().width(), max(tW - 2 * tB, 200))
+            _bH = self.fmtBar.sizeHint().height()
+            _bX = tB + max((tW - _bW) // 2, 0)
+            # Custom: 顶条这一带比格式条高，条在里面上下居中，跟面包屑同一条中线。
+            _bY = tB + max((tH - _bH) // 2, 0)
+            self.fmtBar.setGeometry(_bX, _bY, _bW, _bH)
+            # 标题条横跨全宽且不透明，格式条跟它同一行时必须压在它上面
+            self.fmtBar.raise_()
 
         rH = 0
         if self.docSearch.isVisible():
@@ -1185,7 +1269,10 @@ class GuiDocEditor(QTextEdit):
                 rL = wW - sW - rW - 2 * tB
                 self.docSearch.move(rL, 2 * tB)
 
-        uM = max(self._vpMargin, tH, rH)
+        # Custom: 顶条这一带就是正文的起点，不再额外叠一个 _vpMargin 的留白，
+        # 不然标题离顶部太远（船长 2026-12-29「标题要上去」）。顶条隐藏时
+        # 才回退到普通页边距。
+        uM = max(tH, rH) if tH else self._vpMargin
         lM = max(self._vpMargin, fH)
         # Custom: 聚焦模式且页脚已隐藏时，底部不再保留正文边距（去掉空条）。
         if SHARED.focusMode and self.docFooter.isHidden():
@@ -1193,9 +1280,17 @@ class GuiDocEditor(QTextEdit):
         # Custom: 聚焦模式且顶部标题条已隐藏时，顶部也不再保留正文边距。
         if SHARED.focusMode and self.docHeader.isHidden():
             uM = 0
+        # Custom: 拖伸缩栏只改左右宽度，正文不该跟着上下跳（船长 2026-12-29
+        # 「伸缩栏伸缩不影响正文移动」）。这里在改边距前后把滚动位置锁住。
+        _sbV = self.verticalScrollBar()
+        _vOld = _sbV.value() if _sbV is not None else 0
+
         self.setViewportMargins(tM, uM, tM, lM)
 
         self._qDocument.setBottomMargin(max(wH - 2 * tB - uM - lM - sH, 0) if CONFIG.scrollPastEnd else 0)
+
+        if _sbV is not None and _sbV.value() != _vOld:
+            _sbV.setValue(_vOld)
 
     ##
     #  Getters
@@ -2846,14 +2941,39 @@ class GuiDocEditor(QTextEdit):
     def _closeCurrentDocument(self) -> None:
         """Close the document. Forwarded to the main Gui."""
         self.closeEditorRequest.emit()
-        self.docToolBar.setVisible(False)
+        self.fmtBar.setVisible(False)
 
     @pyqtSlot()
     def _toggleToolBarVisibility(self) -> None:
-        """Toggle the visibility of the tool bar."""
-        state = not self.docToolBar.isVisible()
-        self.docToolBar.setVisible(state)
-        CONFIG.showEditToolBar = state
+        """Custom: 0.4 起格式条常显在标题条下方，这个槽改为开合它。"""
+        self._toggleFormatBar()
+
+    @pyqtSlot()
+    def _toggleFormatBar(self) -> None:
+        """Custom: 开合标题条下方那条常显的格式条。"""
+        visible = not self.fmtBar.isVisible()
+        self.fmtBarOn = visible
+        self.fmtBar.setVisible(visible)
+        self.docHeader.styleButton.setChecked(visible)
+        self.updateDocMargins()
+
+    @pyqtSlot(nwDocAction)
+    def _toolBarDocAction(self, action: nwDocAction) -> None:
+        """Custom: run the action; the bar stays put."""
+        self.docAction(action)
+
+    @pyqtSlot(int, int)
+    def _showToolBarPopup(self, x: int, y: int) -> None:
+        """Custom: 格式条已改为常显一行，这个入口保留为空实现。"""
+        return
+
+    @pyqtSlot(int)
+    def _zoomByStep(self, step: int) -> None:
+        """Custom: A⁺/A⁻ 走编辑器现有的缩放，不去动底层文档的字号。"""
+        if step > 0:
+            self.zoomIn()
+        elif step < 0:
+            self.zoomOut()
 
     @pyqtSlot()
     def _editOptionsChanged(self) -> None:

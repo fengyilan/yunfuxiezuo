@@ -1,45 +1,29 @@
 [Main]
-name   = "Dracula"
+name   = "德古拉"
 mode   = "dark"
 author = "Veronica Berglyd Olsen (adaptation)"
 credit = "Zeno Rocha"
-url    = "https://draculatheme.com"
-
-##
-# Colours:
-# See: https://spec.draculatheme.com/
-# Background   = 282a36 :  40,  42,  54
-# Foreground   = f8f8f2 : 248, 248, 242
-# Current Line = 44475a :  68,  71,  90
-# Comment      = 6272a4 :  98, 114, 164
-# Cyan         = 8be9fd : 139, 233, 253
-# Green        = 50fa7b :  80, 250, 123
-# Orange       = ffb86c : 255, 184, 108
-# Pink         = ff79c6 : 255, 121, 198
-# Purple       = bd93f9 : 189, 147, 249
-# Red          = ff5555 : 255,  85,  85
-# Yellow       = f1fa8c : 241, 250, 140
-##
+url    = "https://github.com/saga-soft/novelWriter"
 
 [Base]
-base    = "#282a36"
-default = "#e6e6e0"
-faded   = "#6272a4"
-red     = "#ff5555"
-orange  = "#ffb86c"
-yellow  = "#f1fa8c"
-green   = "#50fa7b"
-cyan    = "#8be9fd"
-blue    = "#93cff9"
-purple  = "#bd93f9"
+base    = "#232425"
+default = "#d0d2d5"
+faded   = "#475263"
+red     = "#d9605a"
+orange  = "#d9a05b"
+yellow  = "#c9c05e"
+green   = "#6faf8f"
+cyan    = "#289191"
+blue    = "#5f8fc0"
+purple  = "#a38bc0"
 
 [Project]
-root     = "purple"
+root     = "blue"
 folder   = "yellow"
 file     = "default"
 title    = "green"
 chapter  = "red"
-scene    = "cyan"
+scene    = "blue"
 note     = "yellow"
 active   = "green"
 inactive = "red"
@@ -67,51 +51,51 @@ warning   = "orange"
 error     = "red"
 
 [Palette]
-window          = "#44475a"
-windowText      = "#f8f8f2"
+window          = "#1d1e1f"
+windowText      = "default"
 base            = "base"
-alternateBase   = "#333645"
-text            = "#f8f8f2"
-tooltipBase     = "yellow"
-tooltipText     = "base"
-button          = "#505369"
-buttonText      = "#f8f8f2"
+alternateBase   = "#2a2c2e"
+text            = "default"
+tooltipBase     = "#2e3032"
+tooltipText     = "#d0d2d5"
+button          = "#2e3032"
+buttonText      = "default"
 brightText      = "base"
-highlight       = "#a681da"
-highlightedText = "#f8f8f2"
-link            = "cyan"
-linkVisited     = "cyan"
-accent          = "#a681da"
-
+highlight       = "#444b5a"
+highlightedText = "#d0d2d5"
+link            = "blue"
+linkVisited     = "blue"
+accent          = "#444b5a"
 [GUI]
-helpText     = "#ccacf9"
+helpText     = "#8a8f96"
 fadedText    = "faded"
 errorText    = "red"
-accentText   = "#a681da"
-activeButton = "#a681da7f"
-activeBase   = "#545870"
+accentText   = "#a1b0ce"
+activeButton = "#444b5a66"
+activeBase   = "#303234"
 searchMatch  = "orange:96"
 
 [Syntax]
 background     = "base"
-text           = "#f8f8f2"
-line           = "base:L150"
-link           = "#ff79c6"
-headerText     = "purple"
-headerTag      = "purple:D150"
+text           = "default"
+line           = "default:32"
+link           = "blue"
+headerText     = "cyan"
+headerTag      = "cyan:L135"
 emphasis       = "orange"
 whitespace     = "orange:64"
-dialog         = "green"
-altDialog      = "yellow"
-note           = "#ffcce9"
+dialog         = "blue"
+altDialog      = "red"
+note           = "yellow:D125"
 hidden         = "faded"
-shortcode      = "cyan"
-keyword        = "#ff79c6"
-tag            = "orange"
-value          = "orange"
-optional       = "green"
+shortcode      = "blue"
+keyword        = "red"
+tag            = "green"
+value          = "green"
+optional       = "blue"
 spellCheckLine = "red"
 errorLine      = "green"
-replaceTag     = "yellow"
-modifier       = "cyan"
-textHighlight  = "yellow:96"
+replaceTag     = "green"
+modifier       = "blue"
+textHighlight  = "yellow:72"
+

@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import pyqtSignal, pyqtSlot
-from PyQt6.QtGui import QAction, QKeySequence
+from PyQt6.QtGui import QAction, QColor, QKeySequence, QPalette
 from PyQt6.QtWidgets import QMenu, QMenuBar
 
 from novelwriter import CONFIG, SHARED
@@ -56,8 +56,9 @@ logger = logging.getLogger(__name__)
 
 # Custom: horizontal padding on both sides of a menu title. The hover block
 # is the item box, so an equal value left and right makes the highlight look
-# symmetric around the text.
-PAD_H = 6
+# symmetric around the text. 0.4 稿八 的项间距是 26，左右各 10（右侧再减 1
+# 抵掉收尾括号的右边距），实测相邻两项墨迹间距正好 26 px。
+PAD_H = 10
 
 
 class GuiMainMenu(QMenuBar):
@@ -95,9 +96,8 @@ class GuiMainMenu(QMenuBar):
         self.updateVimModeKeys()
         self.installEventFilter(StatusTipFilter(mainGui))
 
-        # Custom: hover colour = the same Highlight colour Qt uses for a
-        # clicked/active menu item, so hover and click look identical, and it
-        # follows the theme automatically via palette(highlight).
+        # Custom: 悬停/按下走主题灰白一档（见 refreshTheme），不再让菜单标题
+        # 划过时变成系统高亮蓝。
         self.refreshTheme()
 
         logger.debug("Ready: GuiMainMenu")
@@ -107,10 +107,9 @@ class GuiMainMenu(QMenuBar):
     ##
 
     def refreshTheme(self) -> None:
-        """Custom: make menu items use the click/active (Highlight) colour
-        on hover. Local style sheet scoped to this QMenuBar only, so it does
-        not leak into the editor, scroll bars, or other widgets. Using
-        palette(highlight) means the colour follows the active theme.
+        """Custom: 顶条标题的悬停/按下底色，按当前主题的正文色加透明度现算。
+        Local style sheet scoped to this QMenuBar only, so it does not leak
+        into the editor, scroll bars, or other widgets.
         """
         fm = self.fontMetrics()
         textH = fm.height()
@@ -145,6 +144,12 @@ class GuiMainMenu(QMenuBar):
         # the right. Matching the ink gaps instead of the box makes the block
         # look centred.
         padR = PAD_H - 1
+        # Custom: 悬停与按下一律走主题灰白一档，不再用 palette(highlight)。
+        # 128：顶条上不许出现系统高亮蓝——划过、按下、菜单展开都一样，只差
+        # 墨色透明度（0.08 划过 / 0.10 展开 / 0.14 按下），字色始终是正文色。
+        ink = self.palette().color(QPalette.ColorRole.WindowText)
+        ic = ink.name(QColor.NameFormat.HexRgb)
+        isR, isG, isB = ink.red(), ink.green(), ink.blue()
         self.setStyleSheet(
             # Custom: once ::item is styled at all, QStyleSheetStyle draws a
             # short border line under every title, so drop the border. That
@@ -161,9 +166,17 @@ class GuiMainMenu(QMenuBar):
             " border: none;"
             f" padding: {padV}px {padR}px {padVBot}px {padL}px;"
             "}"
-            "QMenuBar::item:selected, QMenuBar::item:pressed {"
-            " background: palette(highlight);"
-            " color: palette(highlighted-text);"
+            "QMenuBar::item:hover {"
+            f" background: rgba({isR},{isG},{isB},0.08);"
+            f" color: {ic};"
+            "}"
+            "QMenuBar::item:selected {"
+            f" background: rgba({isR},{isG},{isB},0.10);"
+            f" color: {ic};"
+            "}"
+            "QMenuBar::item:pressed {"
+            f" background: rgba({isR},{isG},{isB},0.14);"
+            f" color: {ic};"
             "}"
         )
 

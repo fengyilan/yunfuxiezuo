@@ -98,6 +98,37 @@ class NPagedSideBar(QToolBar):
             if isinstance(widget, _NPagedToolLabel):
                 widget.setTextColor(color)
 
+    def applySpecStyles(
+        self,
+        *,
+        textCol: QColor,
+        hoverCol: QColor,
+        onCol: QColor,
+        textOnCol: QColor,
+        itemHeight: int,
+        itemFontPx: int,
+        groupCol: QColor,
+        groupHeight: int,
+        groupFontPx: int,
+    ) -> None:
+        """Custom: apply the settings-page look to items and group labels.
+
+        Selected items are a rounded translucent block with bright text;
+        group labels are small and dim, sitting close to the item below.
+        """
+        for button in self._buttons.values():
+            font = button.font()
+            font.setPixelSize(itemFontPx)
+            button.setFont(font)
+            button.setFixedHeight(itemHeight)
+            button.setSpecStyle(hoverCol, onCol, textCol, textOnCol, padX=12)
+        for action in self.actions():
+            if isinstance(widget := action.defaultWidget(), _NPagedToolLabel):
+                font = widget.font()
+                font.setPixelSize(groupFontPx)
+                widget.setFont(font)
+                widget.setSpecStyle(groupCol, groupHeight, padX=12, padBottom=6)
+
     def addLabel(self, text: str) -> None:
         """Add a new label to the toolbar."""
         label = _NPagedToolLabel(self, self._labelCol, rowScale=self._labelScale)
@@ -131,7 +162,10 @@ class NPagedSideBar(QToolBar):
 
 
 class _PagedToolButton(QToolButton):
-    __slots__ = ("_aH", "_bH", "_flat", "_tM")
+    __slots__ = (
+        "_aH", "_bH", "_flat", "_tM",
+        "_specCol", "_specOnCol", "_specText", "_specTextOn", "_specPadX",
+    )
 
     def __init__(self, parent: QWidget, rowScale: float = 1.7, flat: bool = False) -> None:
         super().__init__(parent=parent)
@@ -145,6 +179,29 @@ class _PagedToolButton(QToolButton):
         self._tM = (self._bH - fH) // 2
         self._aH = 2 * fH // 7
         self.setFixedHeight(self._bH)
+
+        # Custom: 设置页专用的规格样式（圆角块、无左竖条），未设置时走原样
+        self._specCol: QColor | None = None
+        self._specOnCol: QColor | None = None
+        self._specText: QColor | None = None
+        self._specTextOn: QColor | None = None
+        self._specPadX = 12
+
+    def setSpecStyle(
+        self,
+        hoverCol: QColor | None = None,
+        onCol: QColor | None = None,
+        textCol: QColor | None = None,
+        textOnCol: QColor | None = None,
+        padX: int = 12,
+    ) -> None:
+        """Custom: switch this button to the settings-page look."""
+        self._specCol = hoverCol
+        self._specOnCol = onCol
+        self._specText = textCol
+        self._specTextOn = textOnCol
+        self._specPadX = padX
+        self.update()
 
     def sizeHint(self) -> QSize:
         """Return a size hint that includes the arrow."""
@@ -166,6 +223,28 @@ class _PagedToolButton(QToolButton):
         width = self.width()
         height = self.height()
         palette = self.palette()
+
+        # Custom: 设置页规格——选中是暖白 .10 的圆角块、字全亮；悬停极淡；
+        # 不画左侧竖条，也不再拿 base/highlight 那套系统色。
+        if self._specOnCol is not None and self._specText is not None:
+            if self.isChecked():
+                painter.setBrush(self._specOnCol or self._specCol or palette.base())
+                painter.drawRoundedRect(0, 0, width, height, 6, 6)
+                textCol = self._specTextOn or palette.text().color()
+            else:
+                if opt.state & QtMouseOver == QtMouseOver:  # pragma: no cover
+                    if self._specCol is not None:
+                        painter.setBrush(self._specCol)
+                        painter.drawRoundedRect(0, 0, width, height, 6, 6)
+                textCol = self._specText
+            painter.setPen(textCol)
+            painter.drawText(
+                QRectF(self._specPadX, 0, width - 2 * self._specPadX, height),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                self.text(),
+            )
+            painter.end()
+            return
 
         # Custom: 扁平样式——选中是整行白底加左侧竖条，不画箭头，
         # 悬停是极淡的一层高亮，整体更接近成品软件的设置页。
@@ -231,7 +310,7 @@ class _PagedToolButton(QToolButton):
 
 
 class _NPagedToolLabel(QLabel):
-    __slots__ = ("_bH", "_tM", "_textCol")
+    __slots__ = ("_bH", "_tM", "_textCol", "_specBottom", "_specPadX")
 
     def __init__(
         self,
@@ -250,6 +329,21 @@ class _NPagedToolLabel(QLabel):
 
         self._textCol = textColor or self.palette().text().color()
 
+        # Custom: 设置页规格——文字贴底、左右内缩由调用方给
+        self._specBottom = 0
+        self._specPadX = 4
+
+    def setSpecStyle(self, textColor: QColor, height: int, padX: int = 12, padBottom: int = 6) -> None:
+        """Custom: switch this group label to the settings-page look."""
+        self._textCol = textColor
+        self._specPadX = padX
+        self._specBottom = padBottom
+        fH = self.fontMetrics().height()
+        self._bH = height
+        self._tM = max(height - padBottom - fH, 0)
+        self.setFixedHeight(height)
+        self.update()
+
     def setTextColor(self, textColor: QColor | None = None) -> None:
         """Set a new text colour."""
         self._textCol = textColor or self.palette().text().color()
@@ -258,13 +352,13 @@ class _NPagedToolLabel(QLabel):
         """Overload the paint event to draw a simple, left aligned text
         label that matches the button style.
         """
-        tW = self.width() - 8
-        tH = self.height() - 2 * self._tM
+        tW = self.width() - 2 * self._specPadX
+        tH = self.height() - self._tM
 
         painter = QPainter(self)
         painter.setRenderHint(QtPaintAntiAlias, True)
         painter.setPen(QtNoPen)
         painter.setPen(self._textCol)
         painter.setOpacity(1.0)
-        painter.drawText(QRectF(4, self._tM, tW, tH), QtAlignLeft, self.text())
+        painter.drawText(QRectF(self._specPadX, self._tM, tW, tH), QtAlignLeft, self.text())
         painter.end()

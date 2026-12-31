@@ -175,20 +175,36 @@ QScrollBar::sub-page:horizontal {{
 """
 
 
-def _applySlimScrollbars() -> None:
-    """Apply the slim scroll bar stylesheet to existing scroll bars only.
+def applySlimScrollbars(widget: QWidget | None = None) -> None:
+    """Apply the slim scroll bar stylesheet to scroll bars.
 
     Colours are re-picked from the active theme so light/dark switches
     retint the handle. Deliberately per-widget instead of app-level: see
     the note above _slimScrollbarQss.
+
+    Custom: with no widget, every scroll bar that exists right now is
+    updated — that is what the main window does after its own layout is
+    built. With a widget, only the scroll bars inside it are updated;
+    dialogs are created after the main window has run its pass, so they
+    call this on themselves once their layout is done.
     """
-    app = QApplication.instance()
-    if isinstance(app, QApplication):
-        handle, hover = _slimScrollbarColors()
-        qss = _slimScrollbarQss(handle, hover)
-        for widget in app.allWidgets():
-            if isinstance(widget, QScrollBar):
-                widget.setStyleSheet(qss)
+    handle, hover = _slimScrollbarColors()
+    qss = _slimScrollbarQss(handle, hover)
+    if widget is None:
+        app = QApplication.instance()
+        targets: list[QWidget] = (
+            [w for w in app.allWidgets() if isinstance(w, QScrollBar)]
+            if isinstance(app, QApplication) else []
+        )
+    else:
+        targets = widget.findChildren(QScrollBar)
+    for bar in targets:
+        bar.setStyleSheet(qss)
+
+
+def _applySlimScrollbars() -> None:
+    """Custom: keep the existing main-window call sites working."""
+    applySlimScrollbars()
 
 
 class GuiMain(QMainWindow):
@@ -274,6 +290,8 @@ class GuiMain(QMainWindow):
         self.itemDetails.setExpanded(False)
         self.itemDetails.hide()
         self.treePane.setLayout(self.treeBox)
+        # Custom: 0.4 左栏定宽 248（锚 116 §1），左侧 rail 44，合计 292
+        self.treePane.setMinimumWidth(248)
 
         # Splitter : Project Tree / Document Area
         self.splitMain = QSplitter(Qt.Orientation.Horizontal)
@@ -283,6 +301,10 @@ class GuiMain(QMainWindow):
         self.splitMain.setOpaqueResize(False)
         self.splitMain.setHandleWidth(4)
         self.splitMain.setSizes([max(s, 100) for s in CONFIG.mainPanePos])
+        # Custom: 左栏起点按 248 走，之后拖动由 splitter 自己记
+        _sizes = self.splitMain.sizes()
+        if _sizes and _sizes[0] != 248:
+            self.splitMain.setSizes([248, max(100, sum(_sizes) - 248)])
         self.splitMain.setCollapsible(0, False)
         self.splitMain.setCollapsible(1, False)
         self.splitMain.setStretchFactor(0, 0)
@@ -299,6 +321,8 @@ class GuiMain(QMainWindow):
 
         # Assemble Main Window Elements
         self.mainBox = QHBoxLayout()
+        # Custom: rail 定宽 44（锚 116 §1）
+        self.sideBar.setFixedWidth(44)
         self.mainBox.addWidget(self.sideBar)
         self.mainBox.addWidget(self.mainStack)
         self.mainBox.setContentsMargins(0, 0, 4, 0)

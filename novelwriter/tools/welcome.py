@@ -28,35 +28,35 @@ from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
 
-from PyQt6.QtCore import QAbstractListModel, QModelIndex, QObject, QPoint, QRect, QSize, Qt, QTimer, pyqtSignal, pyqtSlot
+from PyQt6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal, pyqtSlot
 from PyQt6.QtGui import (
-    QAction,
+    QColor,
     QCloseEvent,
+    QFont,
+    QFontMetrics,
+    QIcon,
     QKeyEvent,
     QPainter,
+    QPainterPath,
     QPaintEvent,
     QPalette,
     QPen,
-    QResizeEvent,
-    QShortcut,
+    QPixmap,
+    QPolygonF,
 )
 from PyQt6.QtWidgets import (
     QApplication,
-    QComboBox,
-    QFormLayout,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QListView,
     QMenu,
+    QPushButton,
     QScrollArea,
-    QStackedWidget,
+    QSpinBox,
     QSizePolicy,
-    QSpacerItem,
-    QStyle,
-    QStyledItemDelegate,
-    QStyleOptionViewItem,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -66,63 +66,163 @@ from novelwriter.common import formatInt, makeFileNameSafe, qtAddAction, safeIsF
 from novelwriter.constants import nwFiles
 from novelwriter.core.coretools import ProjectBuilder
 from novelwriter.enum import nwItemClass, nwStandardButton
-from novelwriter.extensions.configlayout import NColorLabel, NWrappedWidgetBox
-from novelwriter.extensions.modified import NDialog, NIconButton, NSpinBox
+from novelwriter.extensions.configlayout import NColorLabel
+from novelwriter.extensions.modified import NDialog
 from novelwriter.extensions.switch import NSwitch
-from novelwriter.extensions.versioninfo import VersionInfoWidget
-from novelwriter.types import (
-    QtAccessibleTextRole,
-    QtAlignHCenter,
-    QtAlignLeft,
-    QtAlignRightMiddle,
-    QtAlignRightTop,
-    QtDisplayRole,
-    QtKeyDown,
-    QtKeyEnter,
-    QtKeyReturn,
-    QtKeyUp,
-    QtScrollAsNeeded,
-    QtSelected,
-    QtWidgetShortcut,
+from novelwriter.gui.tokens import (
+    A_BORDER,
+    A_BORDER_FOCUS,
+    A_BORDER_HOVER,
+    A_FILL,
+    A_HOVER_BG,
+    A_PRESS_BG,
+    A_TEXT_BODY,
+    A_TEXT_LABEL,
+    A_TEXT_TITLE,
+    BTN_W,
+    CTRL_H,
+    CTRL_PAD_X,
+    CTRL_RADIUS,
+    FIELD_GAP_X,
+    FIELD_INDENT,
+    FIELD_W,
+    FS_INPUT,
+    FS_LABEL,
+    FS_NOTE,
+    LABEL_GAP,
+    ROW_FIELD_W,
+    ROW_GAP,
+    SECTION_GAP,
 )
+from novelwriter.types import QtAlignHCenter, QtAlignLeft, QtScrollAsNeeded
 
 logger = logging.getLogger(__name__)
 
-PANEL_ALPHA = 178
-# Custom: 2026-12-27 船长定欢迎窗版式：新建页的整块内容（含底部按钮行）
-# 统一限宽到这一个值、同一个左边界，窗口再宽也不会散成一条带。
-FORM_WIDTH = 620
-# Custom: 2026-12-27 章节与场景两行缩进量：船长的原型里「添加」不顶到版心左边，
-# 而是缩进一格，数字框正好落在上面四行的输入列上。
-INFILL_INDENT = 24
-# Custom: 2026-12-27 小说笔记两列的下限宽度：两列按各自最长文字取自然宽度，
-# 这里只当作最小值兜底，字号变小也不会缩成一条。
-NOTES_COL_WIDTH = 180
-# Custom: 2026-12-27 船长拿参考图定「上下行间距 40~50 像素」：本机 200% 缩放，
-# 20 逻辑像素正好是 40 设备像素。四行表单之间按这个值拉开，改这一处就够。
-ROW_GAP = 20
-# Custom: 2026-12-27 版心留白：内容不能贴着面板左边/右边，两侧各留这么多，
-# 按钮行也贴在这条留白之后的右边界上。
-PAGE_PAD = 24
-# Custom: 2026-12-27 分组标题与它下面第一行之间的空隙。船长圈图说原来 6 太近，
-# 给了 5~10px 的量级，这里取 12 逻辑像素（=24 设备像素），看着不挤也不散。
-TITLE_GAP = 8
-# Custom: 2026-12-27 船长定「预填小说和它的框之间要有 5 像素」：原标签右边缘正好
-# 压在控件左边线上（UIA 实测间距 0），现在表单每行标签与控件之间留这个空隙。
-LABEL_GAP = 5
-# Custom: 2026-12-27 分组之间的空白。原来 28，800x550 下内容比视口高出约 31 逻辑
-# 像素出纵向滚动条，按船长口径收到 20（行距 20 不动）。
-GROUP_GAP = 20
+# Custom: 0.4 进场页（锚 114、图纸 骨架-进场页/sketch-01/02/03）。
+# 三个页面共用一套数值，改版式只动这里。
+
+# 页面左右留白：图纸 900 宽画布上内容从 56 起，到 844 收。
+PAGE_PAD = 56
+# 动作卡：四张一行（船长 2026-12-29「不是一行嘛」）。宽度不再钉死，
+# 卡随可用宽均分，窗口变宽卡片一起变宽；这里只留最小宽和间距。
+CARD_W = 170
+CARD_H = 86
+CARD_GAP = 16
+CARD_RADIUS = 10
+# 作品条目：横排一条（跟动作卡同一族），左边一块小书脊，右边书名与副行。
+# Custom: 原来是一格方形里立着 145×230 的竖封面，比例不像书、右侧还空一半。
+# 2026-12-29 船长定「就横排就行」，改成横条，两列并排。
+COVER_W = 44
+COVER_H = 56
+TILE_W = 382
+TILE_H = 88
+TILE_GAP_X = 24
+TILE_GAP_Y = 16
+# 书架视图：照番茄、七猫那种书封瀑布流（船长 2026-12-29「现在都是瀑布流」）。
+# 列表那条不删，两套共用一份数据，右上角一个键让用户自己切。
+SHELF_W = 152  # 封面宽
+SHELF_H = 216  # 封面高，约 1:1.42，照 32 开的比例
+SHELF_RADIUS = 8
+SHELF_GAP_X = 24
+SHELF_GAP_Y = 34
+SHELF_FOOT_H = 46  # 封面下面书名与时间那一条
+SHELF_SPINE_W = 5.0  # 左侧书脊暗边
+SHELF_TEXT_PAD = 14  # 书名在封面内的左右留白
+# 程序生成的假封面配色：六本一组，按书名取，同屏不撞色，都在墨色这一档里。
+# 每组给浅色主题、深色主题两个底色，深色主题亮一档才分得开。
+SHELF_TONES = (
+    (0x2A231F, 0x3B2A20),  # 墨褐
+    (0x25333A, 0x22333F),  # 墨蓝
+    (0x33302A, 0x3E3423),  # 赭石
+    (0x2B3027, 0x2C3526),  # 橄榄
+    (0x32262C, 0x3A2A32),  # 酱紫
+    (0x242728, 0x23302C),  # 墨绿
+)
+SHELF_COVER_NAME = "cover.png"
+# 新建页：栅格、行高、字级、透明度全部取自 gui/tokens.py，这一页不写死数值。
+# 带右侧键的行，输入框让出「键宽 + 间距」（ROW_FIELD_W），右缘自动对齐。
+FORM_W = 620
+# 新建页整块内容（标题 + 字段 + 底部两键）的宽度：字段左缩进 + 字段宽。
+# 块宽定死后，字段右缘与底部两键右缘天然成一条线，不再事后校正。
+CONTENT_W = FIELD_INDENT + FIELD_W
+LABEL_W = 64
+NUM_W = 88
+SPIN_BTN_W = 22
+PILL_W = 92
+PILL_H = 34
+# 开关组：左缘与其它字段同源（FIELD_INDENT），左列宽度定死，右列起点不随文字长度漂。
+NOTES_COL_W = 176
+NOTES_COL_GAP = 48
+NOTES_ROW_GAP = 12
+
 SAMPLE_KEY = "%CREATE_SAMPLE%"
 # 示例小说的名字会同时用于小说名和文件夹名，因此直接写中文常量
 SAMPLE_NAME = "示例小说"
 
 
-class GuiWelcome(NDialog):
-    """GUI: Welcome Dialog.
+def _fade(colour: QColor, alpha: float) -> QColor:
+    """Return a copy of the colour with an alpha."""
+    out = QColor(colour)
+    out.setAlphaF(alpha)
+    return out
 
-    This is the main dialog shown when novelWriter launches or when the
-    user wants to create or open another project.
+
+def _outlineButton(widget: QWidget, height: int = 30) -> None:
+    """Custom: 把系统原生按钮换成描边次键，跟主窗口那套外观一致。"""
+    ink = widget.palette().color(QPalette.ColorRole.WindowText)
+    r, g, b = ink.red(), ink.green(), ink.blue()
+    widget.setStyleSheet(
+        "QPushButton { background: transparent; color: rgba(%d,%d,%d,%s);"
+        " border: 1px solid rgba(%d,%d,%d,0.24); border-radius: 6px;"
+        " padding: 0 14px; font-size: 12px; min-height: %dpx; }"        "QPushButton:hover { background: rgba(%d,%d,%d,%s);"
+        " border-color: rgba(%d,%d,%d,0.38); }"
+        "QPushButton:pressed { background: rgba(%d,%d,%d,%s); }"
+        % (
+            r, g, b, A_TEXT_BODY, r, g, b, height - 2,
+            r, g, b, A_HOVER_BG, r, g, b,
+            r, g, b, A_PRESS_BG,
+        )
+    )
+    widget.setCursor(Qt.CursorShape.PointingHandCursor)
+
+
+def _coverColour(light: QColor, dark: QColor) -> tuple[QColor, QColor]:
+    """封面底色与它上面的字色，按当前是浅色还是深色主题给。"""
+    window = QApplication.palette().window().color()
+    if window.lightnessF() < 0.5:
+        return QColor(dark), QColor(0xF0, 0xE6, 0xD6)
+    return QColor(light), QColor(0xF2, 0xEA, 0xDC)
+
+
+def _bookTone(index: int) -> tuple[QColor, QColor]:
+    """Custom: 给第几本书配一组书封底色与字色。
+
+    假封面要有书架感，四本同色就成了复印。按位次轮转取色，相邻两本一定
+    不同；换主题只换明度那一档，色相不动。
+    """
+    light, dark = SHELF_TONES[index % len(SHELF_TONES)]
+    window = QApplication.palette().window().color()
+    back = QColor(dark) if window.lightnessF() < 0.5 else QColor(light)
+    return back, QColor(0xF2, 0xEA, 0xDC)
+
+
+def _coverFile(projectPath: str) -> Path | None:
+    """Custom: 用户自己放的书封。项目目录下 cover.png 就贴图，没有才画。"""
+    if not projectPath:
+        return None
+    folder = Path(projectPath).parent
+    for name in (SHELF_COVER_NAME, "cover.jpg", "cover.jpeg"):
+        candidate = folder / name
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+class GuiWelcome(NDialog):
+    """GUI: 云桴写作 进场页（0.4）。
+
+    打开程序的第一屏。空态只给三个动作，有作品后动作变成一条卡、
+    作品变成封面网格；新建入口按锚 114 的口径，空白小说与按模板新建并列。
     """
 
     openProjectRequest = pyqtSignal(Path)
@@ -132,149 +232,35 @@ class GuiWelcome(NDialog):
 
         logger.debug("Create: GuiWelcome")
         self.setObjectName("GuiWelcome")
+        self.setWindowTitle(self.tr("云桴写作"))
+        self.setMinimumSize(860, 560)
+        self.resize(900, 640)
 
-        self.setWindowTitle(self.tr("Welcome"))
-        self.setMinimumWidth(650)
-        self.setMinimumHeight(450)
-        self.resize(*CONFIG.welcomeWinSize)
+        # Pages
+        # =====
 
-        # Elements
-        # ========
+        self.shelfPage = _ShelfPage(self)
+        self.shelfPage.openProjectRequest.connect(self._openProjectPath)
+        self.shelfPage.blankRequested.connect(self._showCreatePage)
+        self.shelfPage.templateRequested.connect(self._showCreatePageTemplate)
+        self.shelfPage.copyRequested.connect(self._showCreatePageCopy)
+        self.shelfPage.browseRequested.connect(self._browseForProject)
 
-        self.bgImage = SHARED.theme.getDecoration("welcome")
-        # Custom: 2026-12-27 船长要求标识块整体收敛：图标 128→88、名称图 36→26，
-        # 整块在左列上下左右居中，不再贴左上角抢视线。
-        self.nwImage = SHARED.theme.getDecoration("nw-text", h=26)
-
-        self.nwLogo = QLabel(self)
-        self.nwLogo.setPixmap(SHARED.theme.getPixmap("novelwriter", 88, 88))
-
-        self.nwLabel = QLabel(self)
-        self.nwLabel.setPixmap(self.nwImage)
-
-        self.nwInfo = VersionInfoWidget(self)
-
-        self.tabOpen = _OpenProjectPage(self)
-        self.tabOpen.openProjectRequest.connect(self._openProjectPath)
-
-        self.tabNew = _NewProjectPage(self)
-        self.tabNew.openProjectRequest.connect(self._openProjectPath)
+        self.createPage = _CreatePage(self)
+        self.createPage.openProjectRequest.connect(self._openProjectPath)
+        self.createPage.cancelRequested.connect(self._showShelfPage)
 
         self.mainStack = QStackedWidget(self)
-        self.mainStack.addWidget(self.tabOpen)
-        self.mainStack.addWidget(self.tabNew)
+        self.mainStack.addWidget(self.shelfPage)
+        self.mainStack.addWidget(self.createPage)
 
-        # Buttons
-        # =======
-
-        self.btnList = SHARED.theme.getStandardButton(nwStandardButton.LIST, self)
-        # Custom: 2026-12-27 按原型只改字面：这个按钮还是回列表，写「返回」。
-        self.btnList.setText(self.tr("返回"))
-        self.btnList.clicked.connect(self._showOpenProjectPage)
-
-        self.btnBlank = SHARED.theme.getStandardButton(nwStandardButton.NEW, self)
-        self.btnBlank.setText(self.tr("空白小说"))
-        self.btnBlank.setIcon(SHARED.theme.getIcon("document:file"))
-        self.btnBlank.setToolTip(self.tr("新建一本空白小说，不使用模板"))
-        self.btnBlank.clicked.connect(self._showBlankProjectPage)
-
-        self.btnTemplate = SHARED.theme.getStandardButton(nwStandardButton.NEW, self)
-        self.btnTemplate.setText(self.tr("按模板新建"))
-        self.btnTemplate.setIcon(SHARED.theme.getIcon("project_copy:action"))
-        self.btnTemplate.setToolTip(self.tr("用一个模板文件夹新建小说"))
-        self.btnTemplate.clicked.connect(self._showTemplateProjectPage)
-
-        self.btnBrowse = SHARED.theme.getStandardButton(nwStandardButton.BROWSE, self)
-        self.btnBrowse.clicked.connect(self._browseForProject)
-
-        self.btnCancel = SHARED.theme.getStandardButton(nwStandardButton.CANCEL, self)
-        self.btnCancel.clicked.connect(self.closeDialog)
-
-        self.btnCreate = SHARED.theme.getStandardButton(nwStandardButton.CREATE, self)
-        self.btnCreate.clicked.connect(self.tabNew.createNewProject)
-
-        self.btnOpen = SHARED.theme.getStandardButton(nwStandardButton.OPEN, self)
-        self.btnOpen.clicked.connect(self._openSelectedItem)
-
-        self.btnBox = QHBoxLayout()
-        # Custom: 2026-12-27 船长定「三个按钮和版心右对齐」：按钮行整体让出
-        # PAGE_PAD，和表单块同一个左边界，右边缘才落在版心右边线上。
-        self.btnBox.setContentsMargins(PAGE_PAD, 0, 0, 0)
-        self.btnBox.addStretch(1)
-        self.btnBox.addWidget(self.btnList)
-        self.btnBox.addWidget(self.btnBlank)
-        self.btnBox.addWidget(self.btnTemplate)
-        self.btnBox.addWidget(self.btnBrowse)
-        self.btnBox.addWidget(self.btnCancel)
-        self.btnBox.addWidget(self.btnCreate)
-        self.btnBox.addWidget(self.btnOpen)
-        self._setButtonVisibility()
-
-        # Assemble
-        # ========
-
-        # Custom: 2026-12-27 船长定欢迎窗版式：logo 与「云桴写作」一起挪到左列，
-        # 右列整块交给表单。表单因此从窗口顶部起排（原来被名称和版本压掉约一百像素），
-        # 高度和行间距才放得开。
-        # Custom: 2026-12-27 修正按钮行与表单块的关系：原型里三个按钮右对齐在
-        # 表单床块的右侧区域内，不是贴窗口右下角。这里让按钮行与新建页表单
-        # 同宽（FORM_WIDTH）、同一左边界，弹簧把按钮推到块内右侧。
-        # Custom: 2026-12-27 船长圈出左侧那条留白说「上下左右应该都是这个宽度」：
-        # 标题到内容区上边、按钮行到内容区下边，都改成和左右同一个 PAGE_PAD，
-        # 不再单独给标题一档 5。
-        self.innerBox = QVBoxLayout()
-        self.innerBox.setSpacing(0)
-        # Custom: 2026-12-27 船长圈出按钮行下面那一大块灰底说「下面好大空白，你上下
-        # 居中一下」：卡片封顶后剩下的高度上下各分一半 —— 一半在卡片上面、一半在按钮
-        # 下面，整块（卡片 + 按钮）就落在窗口中线附近，不再一头沉到底。
-        self.topGapItem = QSpacerItem(0, 0, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
-        self.innerBox.addSpacerItem(self.topGapItem)
-        self.innerBox.addSpacing(PAGE_PAD)
-        self.innerBox.addWidget(self.mainStack, 1)
-        self.innerBox.addSpacing(PAGE_PAD)
-
-        self.btnBody = QWidget(self)
-        self.btnBody.setContentsMargins(0, 0, 0, 0)
-        self.btnBody.setLayout(self.btnBox)
-        self.innerBox.addWidget(self.btnBody, 0, QtAlignLeft)
-        # Custom: 2026-12-27 按钮行紧跟卡片下沿，剩下的高度一半在上一半在下（见 topGapItem）。
-        self.gapItem = QSpacerItem(0, 0, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
-        self.innerBox.addSpacerItem(self.gapItem)
-
-        self.leftBox = QVBoxLayout()
-        self.leftBox.setContentsMargins(0, 0, 0, 0)
-        self.leftBox.addStretch(1)
-        self.leftBox.addWidget(self.nwLogo, 0, QtAlignHCenter)
-        self.leftBox.addSpacing(8)
-        self.leftBox.addWidget(self.nwLabel, 0, QtAlignHCenter)
-        self.leftBox.addWidget(self.nwInfo, 0, QtAlignHCenter)
-        self.leftBox.addStretch(1)
-
-        # Custom: 2026-12-27 船长定「整个就是表单」，左列标识块整条不进布局，
-        # 窗口只留表单和底部按钮。标题栏本身已有图标和「欢迎使用」，
-        # 版本号在「帮助 → 版本说明」里看得到，这里不再重复。
-        self.outerBox = QHBoxLayout()
-        self.outerBox.addLayout(self.innerBox, 1)
-        # Custom: 2026-12-27 上下留白从 28 收到 16：内容区四边改成统一 24 之后，
-        # 默认窗口高度放不下，先从窗口边到内容区的这段（不是内容区的留白）省出来，
-        # 保证 800×550 仍不出滚动条。
-        self.outerBox.setContentsMargins(40, 16, 40, 16)
-
-        # 这三个已不进布局，必须显式隐藏：它们仍以本窗为父，不隐藏就留在
-        # (0, 0) 叠在列表和表单上方，表现为一块撕不开的残影。
-        self.nwLogo.hide()
-        self.nwLabel.hide()
-        self.nwInfo.hide()
+        self.outerBox = QVBoxLayout()
+        self.outerBox.setContentsMargins(0, 0, 0, 0)
+        self.outerBox.setSpacing(0)
+        self.outerBox.addWidget(self.mainStack)
 
         self.setLayout(self.outerBox)
         self.setSizeGripEnabled(True)
-
-        # Custom: 2026-12-27 构造期间那次 resizeEvent 早于按钮行与表单页建好，
-        # 这里补下发一次，按钮行与表单块从一开头就是同一个宽度。
-        self._fitBlockWidth()
-        # Custom: 2026-12-27 卡片高度也要在构造末尾测一次，否则首帧还是拉满。
-        self._fitPanels()
-        QTimer.singleShot(0, self._fitPanels)
 
         logger.debug("Ready: GuiWelcome")
 
@@ -286,106 +272,23 @@ class GuiWelcome(NDialog):
     #  Events
     ##
 
-    def resizeEvent(self, event: QResizeEvent) -> None:
-        """Keep the button row and the form block on one shared width.
-
-        Custom: 2026-12-27 按钮行与新建页表单要共用一个右边界，两边都限宽
-        FORM_WIDTH；窗口窄于 620+左右留白时两者都得跟着缩，所以宽度只在这
-        一处算（窗口宽减两侧 40 留白），算完同时下发给按钮行和表单块，
-        免得一边 620、一边 570，右边界又错开。
-        """
-        super().resizeEvent(event)
-        self._fitBlockWidth()
-        return
-
-    def _fitBlockWidth(self) -> None:
-        """Apply the shared widths to the button row and the form block.
-
-        Custom: 2026-12-27 船长在 800 宽那张图上圈了三处：
-        一是版心离字太近 —— 内容不能贴着面板左边，左右要各留 PAGE_PAD；
-        二是按钮行右侧还空着一大片 —— 按钮要贴到留白后的右边界，别停在
-        620 的块边上；
-        所以按钮行按「可用宽度减两侧留白」取宽，表单块另外按 FORM_WIDTH
-        再限一道（输入框依旧是窄的，跟原型一样）。
-
-        构造过程中就会来一次 resizeEvent，那时表单页还没建出来，只在事件里
-        下发会漏掉这一次；所以 __init__ 末尾再主动调一遍。
-        """
-        avail = max(320, self.width() - 80)
-        # Custom: 2026-12-27 船长圈出左侧留白说「上下左右应该都是这个宽度」，
-        # 并给创建键画了向右的箭头：内容块不再限宽 FORM_WIDTH，直接铺满
-        # 「可用宽度减两侧留白」，按钮行跟着贴到同一条右边线上。
-        # Custom: 2026-12-27 留 4 像素保险：块宽按「可用宽度减两侧 PAGE_PAD」算时，
-        # 卡片刚好等于视口宽，四舍五入一有零头就冒出横向滚动条（实测 817 宽窗口，
-        # 表单 1480 设备像素 vs 视口 1448）。少算 4 就永远有余量。
-        blockWidth = max(320, avail - 2 * PAGE_PAD - 4)
-        # Custom: 2026-12-27 船长放大看按钮右侧那条空隙说「我看着很宽啊」：按钮行
-        # 不再留 PAGE_PAD，右边缘直接顶到内容区右边线（左侧仍从 PAGE_PAD 起）。
-        btnWidth = PAGE_PAD + blockWidth + PAGE_PAD
-        if hasattr(self, "btnBody"):
-            self.btnBody.setFixedWidth(btnWidth)
-        # Custom: 2026-12-27 表单块挂在 tabNew.projectForm 上，不是 GuiWelcome 自己的
-        # 属性；原先写成 hasattr(self, "projectForm") 永远为假，块宽一直停在初值
-        # FORM_WIDTH=620，按钮行却按满宽走，两边右边界差出 180 逻辑像素。
-        if hasattr(self, "tabNew") and hasattr(self.tabNew, "projectForm"):
-            self.tabNew.projectForm.setBlockWidth(blockWidth)
-        self._fitPanels()
-        return
-
-    def _fitPanels(self) -> None:
-        """Let the content card hug its content instead of filling the window.
-
-        Custom: 2026-12-27 船长在整页图上圈出卡片左下那一大块空白，写「底部和
-        小说笔记距离左边的宽度一致，为位置笔记添加文件夹那一行」：卡片下沿不再
-        跟着窗口高度走，改成「最后一行底下留一段空白，宽度等于那一行距卡片左边
-        的宽度」。窗口再高，多出来的灰底留在卡片外面。
-        高度按内容自然高度加这段留白算，但不超过可用高度 —— 800x550 那种小窗
-        里放不下就只到视口，宁可下沿留白变小，也不给页面加纵向滚动条。
-        """
-        page = self.mainStack.currentWidget()
-        if page is None:
-            return
-        pad = PAGE_PAD
-        hint = page.sizeHint().height()
-        if page is getattr(self, "tabNew", None) and hasattr(page, "projectForm"):
-            hint = page.projectForm.contentHeight()
-            pad = page.projectForm.bottomPad(page)
-        room = self.height() - 32 - 2 * PAGE_PAD - self.btnBody.sizeHint().height()
-        # Custom: 2026-12-27 只设上限、不设下限：下限会被布局算进窗口最小尺寸，
-        # 而这里的高度又是从窗口高度反推的，一设下限窗口就再也缩不回去了。
-        height = max(120, min(room, hint + pad))
-        self.mainStack.setMaximumHeight(height)
-        # 剩下的高度上下各一半，卡片 + 按钮这一整块就居中了。
-        slack = max(0, room - height)
-        top = slack // 2
-        if hasattr(self, "topGapItem"):
-            self.topGapItem.changeSize(
-                0, top, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed
-            )
-        if hasattr(self, "gapItem"):
-            self.gapItem.changeSize(
-                0,
-                slack - top,
-                QSizePolicy.Policy.Minimum,
-                QSizePolicy.Policy.Fixed,
-            )
-        return
-
     def paintEvent(self, event: QPaintEvent) -> None:
-        """Paint the window background.
-
-        Custom: 2026-12-27 船长定去掉插画背景，改纯色。原来底部叠一张
-        欢迎插画，配上左列 logo 显得花；现在整窗只填主题的窗口底色，
-        深浅两套主题都跟着走。
-        """
+        """Fill the window with the theme background colour."""
         painter = QPainter(self)
         painter.fillRect(self.rect(), self.palette().color(QPalette.ColorRole.Window))
         painter.end()
         super().paintEvent(event)
 
+    def keyPressEvent(self, event: QKeyEvent | None) -> None:
+        """Esc closes the window; there is no close button on the page."""
+        if event and event.key() == Qt.Key.Key_Escape:
+            self.close()
+            return
+        super().keyPressEvent(event)
+
     def closeEvent(self, event: QCloseEvent) -> None:
         """Capture the user closing the window and save settings."""
-        self._saveSettings()
+        CONFIG.setWelcomeWinSize(self.geometry())
         event.accept()
         self.softDelete()
 
@@ -394,426 +297,1071 @@ class GuiWelcome(NDialog):
     ##
 
     @pyqtSlot()
-    def _showBlankProjectPage(self) -> None:
-        """Show the new project page in blank, no-template mode."""
-        self._enterNewProjectPage(template=False)
+    def _showShelfPage(self) -> None:
+        """Back to the shelf (empty state or with books)."""
+        self.shelfPage.reload()
+        self.mainStack.setCurrentWidget(self.shelfPage)
 
     @pyqtSlot()
-    def _showTemplateProjectPage(self) -> None:
-        """Show the new project page in template mode."""
-        self._enterNewProjectPage(template=True)
-
-    def _enterNewProjectPage(self, template: bool) -> None:
-        """Switch to the new project page and set blank or template mode."""
-        self.mainStack.setCurrentWidget(self.tabNew)
-        self._setButtonVisibility()
-        self.tabNew.enterForm(template=template)
-        # Custom: 2026-12-27 换页后内容高度变了，卡片要重新量一次。
-        self._fitPanels()
+    def _showCreatePage(self) -> None:
+        """Show the create page in blank mode."""
+        self.mainStack.setCurrentWidget(self.createPage)
+        self.createPage.enterForm(template=False)
 
     @pyqtSlot()
-    def _showOpenProjectPage(self) -> None:
-        """Show the open exiting project page."""
-        self.mainStack.setCurrentWidget(self.tabOpen)
-        self._setButtonVisibility()
-        # Custom: 2026-12-27 列表页的卡片同样按内容撑。
-        self._fitPanels()
+    def _showCreatePageTemplate(self) -> None:
+        """Show the create page in template mode."""
+        self.mainStack.setCurrentWidget(self.createPage)
+        self.createPage.enterForm(template=True)
+
+    @pyqtSlot()
+    def _showCreatePageCopy(self) -> None:
+        """Show the create page and go straight to picking a project to copy."""
+        self.mainStack.setCurrentWidget(self.createPage)
+        self.createPage.enterForm(copy=True)
 
     @pyqtSlot()
     def _browseForProject(self) -> None:
-        """Browse for a project to open."""
+        """Browse for a project folder to open."""
         if path := SHARED.getProjectFolder(self, CONFIG.homePath()):
             self._openProjectPath(path)
 
-    @pyqtSlot()
-    def _openSelectedItem(self) -> None:
-        """Open the currently selected project item."""
-        if self.mainStack.currentWidget() == self.tabOpen:
-            self.tabOpen.openSelectedItem()
-
     @pyqtSlot(Path)
     def _openProjectPath(self, path: Path) -> None:
-        """Emit a project open signal."""
+        """Emit a project open signal and close the window."""
         if isinstance(path, Path):
-            # Hide before emitting the open project signal so that any
-            # close/backup dialogs don't pop up over it.
+            # Hide before emitting so any close/backup dialogs don't pop over it
             self.hide()
             self.openProjectRequest.emit(path)
         self.close()
 
-    ##
-    #  Internal Functions
-    ##
 
-    def _saveSettings(self) -> None:
-        """Save the user GUI settings."""
-        logger.debug("Saving State: GuiWelcome")
-        CONFIG.setWelcomeWinSize(self.geometry())
+class _NumBox(QSpinBox):
+    """Custom: 新建页里的数字框，上下两个三角自己画。
 
-    def _setButtonVisibility(self) -> None:
-        """Change the visibility of the dialog buttons."""
-        listMode = self.mainStack.currentWidget() == self.tabOpen
-        self.btnList.setVisible(not listMode)
-        self.btnBlank.setVisible(listMode)
-        self.btnTemplate.setVisible(listMode)
-        self.btnBrowse.setVisible(listMode)
-        self.btnCreate.setVisible(not listMode)
-        self.btnOpen.setVisible(listMode)
-        if listMode:
-            self.btnOpen.setFocus()
-        else:
-            self.btnCreate.setFocus()
+    为什么要自己画：QSpinBox 一旦套上边框和内边距，系统那两个步进钮就在
+    40 高的框里挤成一坨、还偏到上边（船长 2026-12-29 红圈标过）。与其
+    跟 QSS 的子控件规则较劲，不如把系统钮关掉，右侧留一条 22 宽的两半，
+    上半加、下半减，滚轮和键盘照旧。
+    """
+
+    def __init__(self, parent: QWidget, minVal: int = 0, maxVal: int = 200) -> None:
+        super().__init__(parent=parent)
+        self.setRange(minVal, maxVal)
+        self.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+        self.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._hot = 0  # 0 无，1 上，2 下
+
+    def _splitX(self) -> int:
+        return self.width() - SPIN_BTN_W - 4
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        ink = self.palette().color(QPalette.ColorRole.WindowText)
+        x0 = self._splitX()
+        top, bottom = 8.0, self.height() - 8.0
+        mid = (top + bottom) / 2.0
+
+        pen = QPen(_fade(ink, 0.12))
+        pen.setWidthF(1.0)
+        painter.setPen(pen)
+        painter.drawLine(int(x0), int(top), int(x0), int(bottom))
+
+        painter.setPen(Qt.PenStyle.NoPen)
+        half = 4.0
+        cx = x0 + (SPIN_BTN_W + 4) / 2.0
+        for kind, cy in ((1, top + (mid - top) / 2.0), (2, mid + (bottom - mid) / 2.0)):
+            painter.setBrush(_fade(ink, 0.62 if self._hot == kind else 0.38))
+            tri = QPolygonF(
+                [
+                    QPointF(cx - half, cy + half * 0.6 if kind == 1 else cy - half * 0.6),
+                    QPointF(cx + half, cy + half * 0.6 if kind == 1 else cy - half * 0.6),
+                    QPointF(cx, cy - half if kind == 1 else cy + half),
+                ]
+            )
+            painter.drawPolygon(tri)
+        painter.end()
+
+    def _hotAt(self, pos) -> int:
+        if pos.x() < self._splitX():
+            return 0
+        return 1 if pos.y() < self.height() / 2 else 2
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802, ANN001
+        if event.button() == Qt.MouseButton.LeftButton and self._hotAt(event.position()):
+            hot = self._hotAt(event.position())
+            if hot == 1:
+                self.stepUp()
+            else:
+                self.stepDown()
+            self.update()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802, ANN001
+        hot = self._hotAt(event.position())
+        if hot != self._hot:
+            self._hot = hot
+            self.update()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802, ANN001
+        self._hot = 0
+        self.update()
+        super().leaveEvent(event)
 
 
-class _OpenProjectPage(QWidget):
-    openProjectRequest = pyqtSignal(Path)
+class _ActionCard(QWidget):
+    """One of the three action cards: 空白小说 / 按模板新建 / 打开小说."""
+
+    clicked = pyqtSignal()
+
+    def __init__(self, parent: QWidget, title: str, desc: str, icon: str = "") -> None:
+        super().__init__(parent=parent)
+
+        self._title = title
+        self._desc = desc
+        self._icon = icon
+        # Custom: 图标在构造时就取好。paintEvent 里再去查主题，一旦抛异常
+        # PyQt 会直接 abort 整个进程（帆在封面那处踩过），不带 traceback。
+        self._qIcon = SHARED.theme.getIcon(f"{icon}:default") if icon else QIcon()
+        self._hover = False
+        # Custom: 宽度不钉死——四张卡一行放下，卡随窗口一起变宽（船长 2026-12-29
+        # 「不是一行嘛」）。高度仍固定，卡片在一行里才对得齐。
+        self.setMinimumWidth(CARD_W)
+        self.setFixedHeight(CARD_H)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        # Custom: 卡上已经写了描述，再挂一个同样的 tooltip 只会盖住那行字
+        self.setToolTip("")
+
+        self._fTitle = QFont(self.font())
+        self._fTitle.setPixelSize(13)
+        self._fTitle.setWeight(QFont.Weight.DemiBold)
+        self._fDesc = QFont(self.font())
+        self._fDesc.setPixelSize(11)
+
+    def enterEvent(self, event) -> None:  # noqa: N802, ANN001
+        self._hover = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802, ANN001
+        self._hover = False
+        self.update()
+        super().leaveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802, ANN001
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.pos()):
+            self.clicked.emit()
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        """Paint the card: light panel, soft border, icon block, two lines."""
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+
+        pal = self.palette()
+        base = pal.color(QPalette.ColorRole.Base)
+        ink = pal.color(QPalette.ColorRole.WindowText)
+
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        pen = QPen(_fade(ink, 0.22 if self._hover else 0.10))
+        pen.setWidthF(1.0)
+        painter.setPen(pen)
+        painter.setBrush(base)
+        painter.drawRoundedRect(rect, CARD_RADIUS, CARD_RADIUS)
+
+        # Icon block（图纸 44×44，垂直居中，左缩 16）
+        box = QRectF(16.0, (CARD_H - 44) / 2, 44.0, 44.0)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(_fade(ink, 0.10 if self._hover else 0.07))
+        painter.drawRoundedRect(box, 8.0, 8.0)
+
+        # Custom: 图标本体。这块以前只铺了底色，三张卡在界面上就是三个空灰块。
+        if not self._qIcon.isNull():
+            painter.setOpacity(0.92 if self._hover else 0.80)
+            self._qIcon.paint(
+                painter,
+                box.adjusted(11.0, 11.0, -11.0, -11.0).toRect(),
+                Qt.AlignmentFlag.AlignCenter,
+                QIcon.Mode.Normal,
+                QIcon.State.Off,
+            )
+            painter.setOpacity(1.0)
+
+        # Two lines of text。四张一行后卡变窄，文字统一走 elidedText，
+        # 宁可结尾省略号，也不要截半个字。
+        metrics = QFontMetrics(self._fTitle)
+        textW = self.width() - 82.0
+        painter.setFont(self._fTitle)
+        painter.setPen(_fade(ink, 0.92))
+        painter.drawText(
+            QRectF(70.0, 25.0, textW, 20.0),
+            int(QtAlignLeft),
+            metrics.elidedText(self._title, Qt.TextElideMode.ElideRight, int(textW)),
+        )
+        metrics = QFontMetrics(self._fDesc)
+        painter.setFont(self._fDesc)
+        painter.setPen(_fade(ink, 0.45))
+        painter.drawText(
+            QRectF(70.0, 46.0, textW, 18.0),
+            int(QtAlignLeft),
+            metrics.elidedText(self._desc, Qt.TextElideMode.ElideRight, int(textW)),
+        )
+        painter.end()
+
+
+class _ActionRow(QWidget):
+    """The action cards: 空白小说 / 按模板新建 / 复制小说 / 打开小说."""
+
+    blankRequested = pyqtSignal()
+    templateRequested = pyqtSignal()
+    copyRequested = pyqtSignal()
+    browseRequested = pyqtSignal()
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent=parent)
 
-        # Panel Background
-        baseCol = self.palette().base().color()
-        baseCol.setAlpha(PANEL_ALPHA)
-        basePalette = self.palette()
-        basePalette.setColor(QPalette.ColorRole.Base, baseCol)
+        self.cardBlank = _ActionCard(self, self.tr("空白小说"), self.tr("从零开始"), "document_add")
+        self.cardBlank.clicked.connect(self.blankRequested)
 
-        # List View
-        self.listModel = _ProjectListModel(self)
-        self.itemDelegate = _ProjectListItem(self)
+        self.cardTemplate = _ActionCard(self, self.tr("按模板新建"), self.tr("用现成的骨架"), "cls_template")
+        self.cardTemplate.clicked.connect(self.templateRequested)
 
-        self.listWidget = QListView(self)
-        self.listWidget.setItemDelegate(self.itemDelegate)
-        self.listWidget.setModel(self.listModel)
-        self.listWidget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.listWidget.setFrameStyle(QFrame.Shape.NoFrame)
-        self.listWidget.setPalette(basePalette)
-        self.listWidget.clicked.connect(self._projectSelected)
-        self.listWidget.doubleClicked.connect(self._projectDoubleClicked)
-        self.listWidget.customContextMenuRequested.connect(self._openContextMenu)
+        # Custom: 复制现有小说原来只藏在新建页的下拉框里，进场页看不到这个入口
+        self.cardCopy = _ActionCard(self, self.tr("复制小说"), self.tr("拿现成的复制"), "copy")
+        self.cardCopy.clicked.connect(self.copyRequested)
 
-        if selectionModel := self.listWidget.selectionModel():  # pragma: no branch
-            selectionModel.currentChanged.connect(self._selectionChange)
+        self.cardBrowse = _ActionCard(self, self.tr("打开小说"), self.tr("打开已有的"), "folder")
+        self.cardBrowse.clicked.connect(self.browseRequested)
 
-        # Info / Tool
-        self.aMissing = QAction(self)
-        self.aMissing.setIcon(SHARED.theme.getIcon("alert_warn:warning"))
-        self.aMissing.setToolTip(self.tr("The project path is not reachable."))
+        # Custom: 四张卡一行放（船长 2026-12-29「不是一行嘛」）。以前怕 860 宽
+        # 窗口裁掉右边那张，改成了两列两行；现在卡片宽度不再钉死，四张按
+        # 可用宽均分，窗口再窄也不会掉到第二行。
+        self.box = QHBoxLayout()
+        self.box.setContentsMargins(0, 0, 0, 0)
+        self.box.setSpacing(CARD_GAP)
+        self.box.addWidget(self.cardBlank, 1)
+        self.box.addWidget(self.cardTemplate, 1)
+        self.box.addWidget(self.cardCopy, 1)
+        self.box.addWidget(self.cardBrowse, 1)
+        self.setLayout(self.box)
 
-        self.selectedPath = QLineEdit(self)
-        self.selectedPath.setReadOnly(True)
-        self.selectedPath.setFrame(False)
-        self.selectedPath.setPalette(basePalette)
-        self.selectedPath.setTextMargins(4, 4, 4, 4)
-        self.selectedPath.addAction(self.aMissing, QLineEdit.ActionPosition.TrailingPosition)
-        self._trPath = self.tr("Path")
 
-        self.keyEnter = QShortcut(self.listWidget)
-        self.keyEnter.setKeys([QtKeyEnter, QtKeyReturn])
-        self.keyEnter.setContext(QtWidgetShortcut)
-        self.keyEnter.activated.connect(self.openSelectedItem)
+class _ShelfPage(QWidget):
+    """The first page: empty state, or the shelf with recent books."""
 
-        self.keyDelete = QShortcut(self)
-        self.keyDelete.setKey("Del")
-        self.keyDelete.activated.connect(self._deleteSelectedItem)
+    openProjectRequest = pyqtSignal(Path)
+    blankRequested = pyqtSignal()
+    templateRequested = pyqtSignal()
+    copyRequested = pyqtSignal()
+    browseRequested = pyqtSignal()
 
-        # Assemble
-        self.outerBox = QVBoxLayout()
-        self.outerBox.addWidget(self.listWidget)
-        self.outerBox.addWidget(self.selectedPath)
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent=parent)
+
+        self._entries: list[_RecentEntry] = []
+
+        # Custom: 书架会往上长，多了必须能滚。用和新建页同一套做法：
+        # body 装内容，外面套一个无边框的滚动区，横条永远不出。
+        self.body = QWidget(self)
+        self.body.setContentsMargins(0, 0, 0, 0)
+
+        self.scroll = QScrollArea(self)
+        self.scroll.setWidget(self.body)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll.setVerticalScrollBarPolicy(QtScrollAsNeeded)
+
+        self.rootBox = QVBoxLayout(self.body)
+        self.rootBox.setContentsMargins(PAGE_PAD, 0, PAGE_PAD, 0)
+        self.rootBox.setSpacing(0)
+
+        self.outerBox = QVBoxLayout(self)
         self.outerBox.setContentsMargins(0, 0, 0, 0)
-
+        self.outerBox.setSpacing(0)
+        self.outerBox.addWidget(self.scroll)
         self.setLayout(self.outerBox)
 
-        self._selectFirstItem()
+        self.reload()
+
+    ##
+    #  Public
+    ##
+
+    def reload(self) -> None:
+        """Rebuild the page from the recent projects list."""
+        self._entries = [
+            _RecentEntry(path=path, title=title, count=count, time=time)
+            for path, title, count, time in sorted(
+                CONFIG.recentProjects.listEntries(), key=lambda x: x[3], reverse=True
+            )
+        ]
+        self._clear()
+        if self._entries:
+            self._buildShelf()
+        else:
+            self._buildEmpty()
+
+    ##
+    #  Internal
+    ##
+
+    def _clear(self) -> None:
+        while self.rootBox.count():
+            item = self.rootBox.takeAt(0)
+            if (widget := item.widget()) is not None:
+                widget.setParent(None)
+                widget.deleteLater()
+            elif (layout := item.layout()) is not None:
+                self._clearLayout(layout)
+
+    @staticmethod
+    def _clearLayout(layout) -> None:  # noqa: ANN001
+        while layout.count():
+            item = layout.takeAt(0)
+            if (widget := item.widget()) is not None:
+                widget.setParent(None)
+                widget.deleteLater()
+            elif (child := item.layout()) is not None:
+                _ShelfPage._clearLayout(child)
+
+    def _newActionRow(self) -> _ActionRow:
+        row = _ActionRow(self)
+        row.blankRequested.connect(self.blankRequested)
+        row.templateRequested.connect(self.templateRequested)
+        row.copyRequested.connect(self.copyRequested)
+        row.browseRequested.connect(self.browseRequested)
+        return row
+
+    def _buildEmpty(self) -> None:
+        """空态：整块略偏上居中，只有一行字和三个动作。"""
+        self.rootBox.addStretch(3)
+
+        section = QLabel(self.tr("作品"), self)
+        section.setFont(_px(self, 11))
+        section.setAlignment(QtAlignHCenter)
+        self._fadeLabel(section, 0.42)
+
+        title = QLabel(self.tr("还没有小说"), self)
+        title.setFont(_px(self, 34, bold=True))
+        title.setAlignment(QtAlignHCenter)
+        self._fadeLabel(title, 0.92)
+
+        lead = QLabel(self.tr("写小说，从云桴写作开始"), self)
+        lead.setFont(_px(self, 13))
+        lead.setAlignment(QtAlignHCenter)
+        self._fadeLabel(lead, 0.50)
+
+        self.rootBox.addWidget(section, 0, QtAlignHCenter)
+        self.rootBox.addSpacing(14)
+        self.rootBox.addWidget(title, 0, QtAlignHCenter)
+        self.rootBox.addSpacing(18)
+        self.rootBox.addWidget(lead, 0, QtAlignHCenter)
+        self.rootBox.addSpacing(32)
+        self.rootBox.addWidget(self._newActionRow(), 0, QtAlignHCenter)
+        self.rootBox.addStretch(4)
+
+    def _buildShelf(self) -> None:
+        """有书态：动作收成一行，下面按当前视图列作品——书架或列表。
+
+        Custom: 这一层不再挂大标题（船长 2026-12-29「那就 C，我本来也想
+        不要的，上下一致」）。上下两个区块都只用 11px 小标签起头，上面
+        「作品」带四张动作卡，下面「小说」带书架，两边左右缘一致。
+        """
+        section = QLabel(self.tr("作品"), self)
+        section.setFont(_px(self, 11))
+        self._fadeLabel(section, 0.42)
+
+        # 下面这块叫书架不叫小说：「小说」在四张卡里已经用过三次，区块名再叫它重复；书架跟右上角那个切换图标的说法也一致
+        books = QLabel(self.tr("书架"), self)
+        books.setFont(_px(self, 11))
+        self._fadeLabel(books, 0.42)
+
+        # 视图键：一个图标，点一下在两套排法之间换，选择记在配置里
+        self.viewBtn = _ViewToggle(self, toList=CONFIG.shelfView != "list")
+        self.viewBtn.clicked.connect(self._toggleView)
+        headRow = QHBoxLayout()
+        headRow.setContentsMargins(0, 0, 0, 0)
+        headRow.setSpacing(8)
+        headRow.addWidget(books, 0, QtAlignLeft)
+        headRow.addStretch(1)
+        headRow.addWidget(self.viewBtn, 0, Qt.AlignmentFlag.AlignRight)
+
+        self.rootBox.addSpacing(36)
+        self.rootBox.addWidget(section, 0, QtAlignLeft)
+        self.rootBox.addSpacing(14)
+        self.rootBox.addWidget(self._newActionRow(), 0)
+        self.rootBox.addSpacing(34)
+        self.rootBox.addLayout(headRow)
+        self.rootBox.addSpacing(14)
+
+        if CONFIG.shelfView == "list":
+            self.rootBox.addLayout(self._listView())
+        else:
+            self.rootBox.addWidget(self._coverView())
+        self.rootBox.addStretch(1)
+
+    def _listView(self) -> QGridLayout:
+        """列表视图：一条横排，字与时间都在一行里，原来那套不删。"""
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(TILE_GAP_X)
+        grid.setVerticalSpacing(TILE_GAP_Y)
+        perRow = max(1, (900 - 2 * PAGE_PAD + TILE_GAP_X) // (TILE_W + TILE_GAP_X))
+        for idx, entry in enumerate(self._entries):
+            tile = _ProjectTile(self, entry, index=idx)
+            tile.openRequested.connect(self.openProjectRequest)
+            tile.removeRequested.connect(self._removeEntry)
+            grid.addWidget(tile, idx // perRow, idx % perRow)
+        grid.setColumnStretch(perRow, 1)
+        return grid
+
+    def _coverView(self) -> _ShelfGrid:
+        """封面视图：书封瀑布流，最近打开的那本标成当前作品。"""
+        books: list[_ShelfBook] = []
+        for idx, entry in enumerate(self._entries):
+            book = _ShelfBook(self, entry, index=idx, active=idx == 0)
+            book.openRequested.connect(self.openProjectRequest)
+            book.removeRequested.connect(self._removeEntry)
+            books.append(book)
+        return _ShelfGrid(self, books)
+
+    @pyqtSlot()
+    def _toggleView(self) -> None:
+        """封面视图 / 列表视图互换，选择写回配置，下次打开照旧。"""
+        CONFIG.shelfView = "list" if CONFIG.shelfView != "list" else "shelf"
+        CONFIG.saveConfig()
+        self.reload()
+
+    def _fadeLabel(self, label: QLabel, alpha: float) -> None:
+        """Give a label the ink colour at a given alpha."""
+        colour = _fade(self.palette().color(QPalette.ColorRole.WindowText), alpha)
+        label.setStyleSheet("color: rgba({0},{1},{2},{3});".format(
+            colour.red(), colour.green(), colour.blue(), colour.alpha()
+        ))
+
+    @pyqtSlot(str)
+    def _removeEntry(self, path: str) -> None:
+        """Drop a project from the recent list and rebuild the page."""
+        CONFIG.recentProjects.remove(path)
+        self.reload()
+
+
+class _RecentEntry(NamedTuple):
+    path: str
+    title: str
+    count: int
+    time: int
+
+
+class _ProjectTile(QWidget):
+    """一个作品：横排一条，左边书脊块，右边书名、字数与上次打开。"""
+
+    openRequested = pyqtSignal(Path)
+    removeRequested = pyqtSignal(str)
+
+    def __init__(self, parent: QWidget, entry: _RecentEntry, index: int = 0) -> None:
+        super().__init__(parent=parent)
+        self.entry = entry
+        self._index = index
+        self._hover = False
+        self.setFixedSize(TILE_W, TILE_H)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip(entry.title)
+
+        # Custom: 「进入写作」不再单挂一个按钮——点整条就进同一处，同一个
+        # 动作只留一个入口；悬停时在右侧画一行小字提示就够了。
+
+        self.moreBtn = QPushButton("\u2026", self)
+        self.moreBtn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.moreBtn.setFixedSize(26, 20)
+        self.moreBtn.setGeometry(TILE_W - 26 - 14, (TILE_H - 20) // 2, 26, 20)
+        self.moreBtn.setToolTip(self.tr("更多"))
+        # Custom: 这里原来是硬编码的黑色 alpha，浅色下是个看得见的灰圆块，
+        # 深色底上黑色 alpha 等于没画。改成按 palette 的墨色现算，换主题跟着走
+        ink = self.palette().color(QPalette.ColorRole.WindowText)
+        r, g, b = ink.red(), ink.green(), ink.blue()
+        self.moreBtn.setStyleSheet(
+            "QPushButton { border: none; border-radius: 6px;"
+            " background: rgba(%d,%d,%d,0.07); color: rgba(%d,%d,%d,0.50); }"
+            "QPushButton:hover { background: rgba(%d,%d,%d,0.13); }"
+            % (r, g, b, r, g, b, r, g, b)
+        )
+        self.moreBtn.clicked.connect(self._openMoreMenu)
+
+        when = CONFIG.localDate(datetime.fromtimestamp(entry.time))
+        self._meta = self.tr("{0} 字 · 上次打开 {1}").format(formatInt(entry.count), when)
 
     ##
     #  Events
     ##
 
-    def keyPressEvent(self, event: QKeyEvent | None) -> None:
-        """Capture key press events."""
-        if event and event.key() in (QtKeyUp, QtKeyDown):
-            self.listWidget.setFocus()
-            self.listWidget.keyPressEvent(event)
-        else:
-            super().keyPressEvent(event)
+    def enterEvent(self, event) -> None:  # noqa: N802, ANN001
+        self._hover = True
+        self.update()
+        super().enterEvent(event)
 
-    ##
-    #  Public Slots
-    ##
+    def leaveEvent(self, event) -> None:  # noqa: N802, ANN001
+        self._hover = False
+        self.update()
+        super().leaveEvent(event)
 
-    @pyqtSlot()
-    def openSelectedItem(self) -> None:
-        """Open the currently selected project item."""
-        if (sel := self.listWidget.selectedIndexes()) and (entry := self.listModel.entry(sel[0])):
-            self._processOpenProjectRequest(entry.path)
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802, ANN001
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.pos()):
+            self.openRequested.emit(Path(self.entry.path))
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        """Draw one row: panel, spine block, title, and the meta line."""
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+
+        pal = self.palette()
+        base = pal.color(QPalette.ColorRole.Base)
+        ink = pal.color(QPalette.ColorRole.WindowText)
+
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        pen = QPen(_fade(ink, 0.22 if self._hover else 0.10))
+        pen.setWidthF(1.0)
+        painter.setPen(pen)
+        painter.setBrush(base)
+        painter.drawRoundedRect(rect, CARD_RADIUS, CARD_RADIUS)
+
+        # 书脊：跟深色封面同一套底色，中间放一个字
+        # Custom: 跟书架用同一套书封色，两个视图里同一本书颜色一致
+        back, coverInk = _bookTone(self._index)
+        spine = QRectF(16.0, (TILE_H - COVER_H) / 2.0, COVER_W, COVER_H)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(back)
+        painter.drawRoundedRect(spine, 5.0, 5.0)
+        chars = list(self.entry.title) or ["书"]
+        font = QFont(self.font())
+        font.setPixelSize(18)
+        font.setWeight(QFont.Weight.Medium)
+        painter.setFont(font)
+        painter.setPen(coverInk)
+        painter.drawText(
+            spine,
+            int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter),
+            chars[0],
+        )
+
+        # 书名：横排单行，超长加省略号
+        x = 16.0 + COVER_W + 16.0
+        width = TILE_W - x - 46.0
+        font = QFont(self.font())
+        font.setPixelSize(13)
+        font.setWeight(QFont.Weight.DemiBold)
+        painter.setFont(font)
+        painter.setPen(ink)
+        name = QFontMetrics(font).elidedText(
+            self.entry.title, Qt.TextElideMode.ElideRight, int(width)
+        )
+        painter.drawText(
+            QRectF(x, 20.0, width, 22.0),
+            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+            name,
+        )
+
+        # 副行：字数与上次打开
+        font = QFont(self.font())
+        font.setPixelSize(11)
+        painter.setFont(font)
+        painter.setPen(_fade(ink, 0.55))
+        painter.drawText(
+            QRectF(x, 44.0, width, 18.0),
+            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+            self._meta,
+        )
+
+        # 悬停提示：整条可点，进写作
+        if self._hover:
+            painter.setFont(font)
+            painter.setPen(_fade(ink, 0.50))
+            painter.drawText(
+                QRectF(TILE_W - 26 - 14 - 8 - 70, 0, 70, TILE_H),
+                int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
+                self.tr("进入写作 ›"),
+            )
+        painter.end()
 
     ##
     #  Private Slots
     ##
 
-    @pyqtSlot(QModelIndex, QModelIndex)
-    def _selectionChange(self, current: QModelIndex, previous: QModelIndex) -> None:
-        """Process user changing which item is selected."""
-        self._projectSelected(current)
-
-    @pyqtSlot(QModelIndex)
-    def _projectSelected(self, index: QModelIndex) -> None:
-        """Process single click on project item."""
-        value = entry.path if (entry := self.listModel.entry(index)) else ""
-        value = "" if value == SAMPLE_KEY else value
-        text = f"{self._trPath}: {value}"
-        self.selectedPath.setText(text)
-        self.selectedPath.setToolTip(text)
-        self.selectedPath.setCursorPosition(0)
-        self.aMissing.setVisible(value != "" and not safeIsFile(Path(value) / nwFiles.PROJ_FILE))
-
-    @pyqtSlot(QModelIndex)
-    def _projectDoubleClicked(self, index: QModelIndex) -> None:
-        """Process double click on project item."""
-        if entry := self.listModel.entry(index):
-            self._processOpenProjectRequest(entry.path)
+    @pyqtSlot()
+    def _emitOpen(self) -> None:
+        self.openRequested.emit(Path(self.entry.path))
 
     @pyqtSlot()
-    def _deleteSelectedItem(self) -> None:
-        """Delete the currently selected project item."""
-        if (sel := self.listWidget.selectedIndexes()) and (entry := self.listModel.entry(sel[0])):
-            text = self.tr("Remove '{0}' from the recent projects list? The project files will not be deleted.").format(
-                entry.title
-            )
-            if SHARED.question(text):
-                self.listModel.removeEntry(sel[0])
-            self._selectFirstItem()
+    def _openMoreMenu(self) -> None:
+        """打开 / 从最近列表移除。"""
+        menu = QMenu(self)
+        actOpen = qtAddAction(menu, self.tr("打开"))
+        actOpen.triggered.connect(self._emitOpen)
+        actRemove = qtAddAction(menu, self.tr("从最近列表移除"))
+        actRemove.triggered.connect(lambda: self.removeRequested.emit(self.entry.path))
+        menu.exec(self.moreBtn.mapToGlobal(self.moreBtn.rect().bottomLeft()))
+        menu.setParent(None)
 
-    @pyqtSlot("QPoint")
-    def _openContextMenu(self, pos: QPoint) -> None:
-        """Open the custom context menu."""
-        ctxMenu = QMenu(self)
-        ctxMenu.setObjectName("ContextMenu")  # Used for testing
-        action = qtAddAction(ctxMenu, self.tr("Open Project"))
-        action.triggered.connect(self.openSelectedItem)
-        action = qtAddAction(ctxMenu, self.tr("Remove Project"))
-        action.triggered.connect(self._deleteSelectedItem)
-        ctxMenu.exec(self.mapToGlobal(pos))
-        ctxMenu.setParent(None)
 
-    ##
-    #  Internal Functions
-    ##
+class _ViewToggle(QPushButton):
+    """Custom: 作品区右上角那个两态小键——一格切书架、一格切列表。
 
-    def _processOpenProjectRequest(self, path: str) -> None:
-        """Process an open project request which may involve create."""
-        if path == SAMPLE_KEY:
-            if location := SHARED.getProjectFolder(self, CONFIG.homePath()):
-                sample = location / SAMPLE_NAME
-                data = {
-                    "name": SAMPLE_NAME,
-                    "path": sample,
-                    "sample": True,
-                }
-                builder = ProjectBuilder()
-                if builder.buildProject(data):
-                    self.openProjectRequest.emit(sample)
-            else:
-                SHARED.error(self.tr("You must select a location for the example project."))
-                return
+    船长 2026-12-29：「有个小图标 让他自己切换，类似商品列表」。图标画的是
+    切过去之后的样子：现在在书架，画三条横线；现在在列表，画四个小格。
+    """
+
+    def __init__(self, parent: QWidget, toList: bool) -> None:
+        super().__init__(parent=parent)
+        self._toList = toList
+        self._hover = False
+        self.setFixedSize(26, 22)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setStyleSheet("QPushButton { border: none; background: transparent; }")
+        self._syncTip()
+
+    def setTarget(self, toList: bool) -> None:
+        self._toList = toList
+        self._syncTip()
+        self.update()
+
+    def _syncTip(self) -> None:
+        # Custom: 两种排法叫「封面视图」和「列表视图」——切的是"怎么看"，
+        # 不是"放哪儿"，所以不跟区块标签「书架」抢词（船长 2026-12-29 定）。
+        self.setToolTip(
+            self.tr("切到列表视图") if self._toList else self.tr("切到封面视图")
+        )
+
+    def enterEvent(self, event) -> None:  # noqa: N802, ANN001
+        self._hover = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802, ANN001
+        self._hover = False
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        ink = self.palette().color(QPalette.ColorRole.WindowText)
+        if self._hover:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(_fade(ink, 0.07))
+            painter.drawRoundedRect(QRectF(self.rect()), 5.0, 5.0)
+
+        pen = QPen(_fade(ink, 0.55 if self._hover else 0.38))
+        pen.setWidthF(1.0)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        cx, cy = self.width() / 2.0, self.height() / 2.0
+        if self._toList:
+            for dy in (-4.0, 0.0, 4.0):
+                painter.drawLine(QPointF(cx - 6.0, cy + dy), QPointF(cx + 6.0, cy + dy))
         else:
-            self.openProjectRequest.emit(Path(path))
-
-    def _selectFirstItem(self) -> None:
-        """Select the first item, if any are available."""
-        index = self.listModel.index(0)
-        self.listWidget.setCurrentIndex(index)
-        self._projectSelected(index)
+            for dx in (-5.5, 0.5):
+                for dy in (-5.5, 0.5):
+                    painter.drawRect(QRectF(cx + dx, cy + dy, 5.0, 5.0))
+        painter.end()
 
 
-class _ProjectListItem(QStyledItemDelegate):
-    __slots__ = ("_dFont", "_dPen", "_hPx", "_icon", "_pPx", "_tFont")
+class _ShelfBook(QWidget):
+    """书架里的一本：上面一张书封，下面书名一行、时间一行。
 
-    def __init__(self, parent: QWidget) -> None:
+    封面优先贴项目目录里的 cover.png；没有就按书名生成一张假封面——深色
+    纸底、左侧书脊、横排一行书名超出省略。船长 2026-12-29 定：这就是
+    「在 APP 里的假效果」，以后用户上传封面直接换图，结构不动。
+    """
+
+    openRequested = pyqtSignal(Path)
+    removeRequested = pyqtSignal(str)
+
+    def __init__(
+        self, parent: QWidget, entry: _RecentEntry, index: int = 0, active: bool = False
+    ) -> None:
         super().__init__(parent=parent)
+        self.entry = entry
+        self._index = index
+        self._active = active
+        self._hover = False
+        self._coverPath = _coverFile(entry.path)
+        self._pix: QPixmap | None = None
+        if self._coverPath is not None:
+            pix = QPixmap(str(self._coverPath))
+            if not pix.isNull():
+                self._pix = pix
 
-        fPx = SHARED.theme.fontPixelSize
-        tPx = SHARED.theme.fontPixelSizeLarge
-        iPx = tPx + fPx
+        self.setFixedSize(SHELF_W, SHELF_H + SHELF_FOOT_H)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip(entry.title)
 
-        self._pPx = (iPx + 4, tPx + 4)  # Painter coordinates
-        self._hPx = 8 + tPx + fPx  # Fixed height
+        self.moreBtn = QPushButton("\u2026", self)
+        self.moreBtn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.moreBtn.setFixedSize(26, 20)
+        self.moreBtn.setGeometry(SHELF_W - 26, SHELF_H + 4, 26, 20)
+        self.moreBtn.setToolTip(self.tr("更多"))
+        ink = self.palette().color(QPalette.ColorRole.WindowText)
+        r, g, b = ink.red(), ink.green(), ink.blue()
+        self.moreBtn.setStyleSheet(
+            "QPushButton { border: none; border-radius: 6px;"
+            " background: rgba(%d,%d,%d,0.07); color: rgba(%d,%d,%d,0.50); }"
+            "QPushButton:hover { background: rgba(%d,%d,%d,0.13); }"
+            % (r, g, b, r, g, b, r, g, b)
+        )
+        self.moreBtn.clicked.connect(self._openMoreMenu)
 
-        self._tFont = SHARED.theme.guiFontLargeB
-        self._dFont = SHARED.theme.guiFont
-        self._dPen = QPen(SHARED.theme.helpText)
+        self._when = CONFIG.localDate(datetime.fromtimestamp(entry.time))
+        self._words = self.tr("{0} 字").format(formatInt(entry.count))
 
-        self._icon = SHARED.theme.getPixmap("proj_nwx", iPx, iPx)
+    ##
+    #  Events
+    ##
 
-    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
-        """Paint a project entry on the canvas."""
-        if isinstance(entry := index.data(QtDisplayRole), _ProjectListEntry):  # pragma: no branch
-            rect = option.rect
-            tFlag = Qt.TextFlag.TextSingleLine
-            x, y = self._pPx
+    def enterEvent(self, event) -> None:  # noqa: N802, ANN001
+        self._hover = True
+        self.update()
+        super().enterEvent(event)
 
-            painter.save()
-            if bool(option.state & QtSelected):
-                painter.setOpacity(0.25)
-                painter.fillRect(rect, QApplication.palette().text())
-                painter.setOpacity(1.0)
+    def leaveEvent(self, event) -> None:  # noqa: N802, ANN001
+        self._hover = False
+        self.update()
+        super().leaveEvent(event)
 
-            direction = option.direction
-            iconRect = QStyle.visualRect(direction, rect, QRect(QPoint(2, rect.top() + 6), self._icon.size()))
-            painter.drawPixmap(iconRect.topLeft(), self._icon)
-            painter.setFont(self._tFont)
-            painter.drawText(QStyle.visualRect(direction, rect, rect.adjusted(x, 4, 0, 0)), tFlag, entry.title)
-            painter.setFont(self._dFont)
-            painter.setPen(self._dPen)
-            painter.drawText(QStyle.visualRect(direction, rect, rect.adjusted(x, y, 0, 0)), tFlag, entry.details)
-            painter.restore()
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802, ANN001
+        if event.button() == Qt.MouseButton.LeftButton and event.pos().y() < SHELF_H:
+            if self.rect().contains(event.pos()):
+                self.openRequested.emit(Path(self.entry.path))
+        super().mouseReleaseEvent(event)
 
-    def sizeHint(self, opt: QStyleOptionViewItem, index: QModelIndex) -> QSize:
-        """Set the size hint to fixed height."""
-        return QSize(0, self._hPx)
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
 
+        pal = self.palette()
+        ink = pal.color(QPalette.ColorRole.WindowText)
 
-class _ProjectListEntry(NamedTuple):
-    title: str
-    path: str
-    details: str
-    accessible: str
+        cover = QRectF(0.0, 0.0, SHELF_W, SHELF_H)
+        if self._hover:
+            cover.translate(0.0, -1.0)
 
+        # 底下一层薄影，悬停时深一档，书才像立着
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(_fade(QColor(0, 0, 0), 0.16 if self._hover else 0.11))
+        painter.drawRoundedRect(
+            cover.adjusted(1.5, 3.0, -1.5, 2.5), SHELF_RADIUS, SHELF_RADIUS
+        )
 
-class _ProjectListModel(QAbstractListModel):
-    __slots__ = ("_data",)
+        back, face = _bookTone(self._index)
+        path = QPainterPath()
+        path.addRoundedRect(cover, SHELF_RADIUS, SHELF_RADIUS)
 
-    def __init__(self, parent: QObject) -> None:
-        super().__init__(parent=parent)
+        painter.save()
+        painter.setClipPath(path)
+        painter.fillPath(path, back)
 
-        self._data: list[_ProjectListEntry] = []
-
-        words = self.tr("Word Count")
-        opened = self.tr("Last Opened")
-        records = sorted(CONFIG.recentProjects.listEntries(), key=lambda x: x[3], reverse=True)
-        for path, title, count, time in records:
-            when = CONFIG.localDate(datetime.fromtimestamp(time))
-            self._data.append(
-                _ProjectListEntry(
-                    title=title,
-                    path=path,
-                    details=f"{opened}: {when}, {words}: {formatInt(count)}",
-                    accessible=f"{title}, {opened} {when}, {words} {formatInt(count)}",
-                )
+        if self._pix is not None:
+            scaled = self._pix.scaled(
+                int(SHELF_W), int(SHELF_H),
+                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            painter.drawPixmap(
+                int((SHELF_W - scaled.width()) / 2),
+                int((SHELF_H - scaled.height()) / 2),
+                scaled,
+            )
+        else:
+            # 书脊：左侧一条暗边 + 一条更深的折线
+            painter.fillRect(
+                QRectF(0.0, 0.0, SHELF_SPINE_W, SHELF_H), _fade(QColor(0, 0, 0), 0.26)
+            )
+            painter.fillRect(
+                QRectF(SHELF_SPINE_W - 1.0, 0.0, 1.0, SHELF_H), _fade(QColor(0, 0, 0), 0.42)
+            )
+            # 右侧一道 1px 高光，切口反光
+            painter.fillRect(
+                QRectF(SHELF_W - 1.0, 0.0, 1.0, SHELF_H),
+                _fade(QColor(255, 255, 255), 0.10),
             )
 
-        if not self._data:
-            details = self.tr("Select to create an example project")
-            self._data.append(
-                _ProjectListEntry(title=SAMPLE_NAME, path=SAMPLE_KEY, details=details, accessible=details)
+            left = SHELF_TEXT_PAD + SHELF_SPINE_W
+            width = SHELF_W - left - SHELF_TEXT_PAD
+
+            # 书名：横排一行，超出封面就省略，不换行、不竖排
+            font = QFont(self.font())
+            font.setPixelSize(15)
+            font.setWeight(QFont.Weight.DemiBold)
+            painter.setFont(font)
+            painter.setPen(face)
+            name = QFontMetrics(font).elidedText(
+                self.entry.title, Qt.TextElideMode.ElideRight, int(width)
+            )
+            painter.drawText(
+                QRectF(left, 44.0 if self._active else 20.0, width, 24.0),
+                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                name,
             )
 
-    def rowCount(self, parent: QModelIndex | None = None) -> int:
-        """Return the size of the model."""
-        return len(self._data)
+            # 扉页那一行小字：字数，落在底部
+            font = QFont(self.font())
+            font.setPixelSize(10)
+            painter.setFont(font)
+            painter.setPen(_fade(face, 0.62))
+            painter.drawText(
+                QRectF(left, SHELF_H - 34.0, width, 18.0),
+                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                self._words,
+            )
 
-    def entry(self, index: QModelIndex) -> _ProjectListEntry | None:
-        """Return an entry in the model."""
-        if index.isValid() and 0 <= (idx := index.row()) < len(self._data):
-            return self._data[idx]
-        return None
+        painter.restore()
 
-    def data(self, index: QModelIndex, role: Qt.ItemDataRole) -> _ProjectListEntry | str | None:
-        """Return data for an individual item."""
-        if entry := self.entry(index):
-            if role == QtDisplayRole:
-                return entry
-            elif role == QtAccessibleTextRole:
-                return entry.accessible
-        return None
+        # 当前作品：封面左上角挂一枚小标签。一圈描边试过，深色书封外面
+        # 那圈在浅色主题下是米灰、几乎看不见，标签直接写在封面上更清楚。
+        if self._active:
+            font = QFont(self.font())
+            font.setPixelSize(10)
+            painter.setFont(font)
+            text = self.tr("当前作品")
+            tagW = float(QFontMetrics(font).horizontalAdvance(text)) + 16.0
+            tag = QRectF(cover.left() + 10.0, cover.top() + 10.0, tagW, 18.0)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(_fade(face, 0.90))
+            painter.drawRoundedRect(tag, 4.0, 4.0)
+            painter.setPen(back)
+            painter.drawText(tag, int(Qt.AlignmentFlag.AlignCenter), text)
 
-    def removeEntry(self, index: QModelIndex) -> bool:
-        """Remove an entry in the model."""
-        if entry := self.entry(index):
-            self.beginRemoveRows(index.parent(), index.row(), index.row())
-            self._data.pop(index.row())
-            self.endRemoveRows()
-            CONFIG.recentProjects.remove(entry.path)
-            return True
-        return False
+        # 封面下面：书名一行（超长省略）、时间一行
+        foot = SHELF_H + 4.0
+        font = QFont(self.font())
+        font.setPixelSize(13)
+        font.setWeight(QFont.Weight.DemiBold)
+        painter.setFont(font)
+        painter.setPen(ink)
+        name = QFontMetrics(font).elidedText(
+            self.entry.title, Qt.TextElideMode.ElideRight, SHELF_W - 30
+        )
+        painter.drawText(
+            QRectF(0.0, foot, SHELF_W - 30, 20.0),
+            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+            name,
+        )
+
+        font = QFont(self.font())
+        font.setPixelSize(11)
+        painter.setFont(font)
+        painter.setPen(_fade(ink, 0.55))
+        painter.drawText(
+            QRectF(0.0, foot + 20.0, SHELF_W, 18.0),
+            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+            self._when,
+        )
+        painter.end()
+
+    ##
+    #  Private Slots
+    ##
+
+    @pyqtSlot()
+    def _emitOpen(self) -> None:
+        self.openRequested.emit(Path(self.entry.path))
+
+    @pyqtSlot()
+    def _openMoreMenu(self) -> None:
+        menu = QMenu(self)
+        actOpen = qtAddAction(menu, self.tr("打开"))
+        actOpen.triggered.connect(self._emitOpen)
+        actRemove = qtAddAction(menu, self.tr("从最近列表移除"))
+        actRemove.triggered.connect(lambda: self.removeRequested.emit(self.entry.path))
+        menu.exec(self.moreBtn.mapToGlobal(self.moreBtn.rect().bottomLeft()))
+        menu.setParent(None)
 
 
-class _NewProjectPage(QWidget):
+class _ShelfGrid(QWidget):
+    """书架容器：按可用宽度排瀑布流，窗口变宽就多排一本。"""
+
+    def __init__(self, parent: QWidget, books: list[_ShelfBook]) -> None:
+        super().__init__(parent=parent)
+        self._books = books
+        self._cols = 0
+        self.grid = QGridLayout(self)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setHorizontalSpacing(SHELF_GAP_X)
+        self.grid.setVerticalSpacing(SHELF_GAP_Y)
+        self._relayout(force=True)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802, ANN001
+        self._relayout()
+        super().resizeEvent(event)
+
+    def _relayout(self, force: bool = False) -> None:
+        cols = max(1, (self.width() + SHELF_GAP_X) // (SHELF_W + SHELF_GAP_X))
+        if cols == self._cols and not force:
+            return
+        self._cols = cols
+        while self.grid.count():
+            self.grid.takeAt(0)
+        for col in range(24):
+            self.grid.setColumnStretch(col, 0)
+        for idx, book in enumerate(self._books):
+            self.grid.addWidget(book, idx // cols, idx % cols)
+        self.grid.setColumnStretch(cols, 1)
+        # Custom: 容器得自己报出真实高度，否则多出来的行没地方站，会跟
+        # 上一行叠在一起画（第一版就是书摞书上）。
+        rows = max(1, (len(self._books) + cols - 1) // cols)
+        height = rows * (SHELF_H + SHELF_FOOT_H) + (rows - 1) * SHELF_GAP_Y
+        self.setMinimumHeight(height)
+        self.grid.invalidate()
+        self.updateGeometry()
+
+
+class _CreatePage(QWidget):
+    """第三页：新建小说。标题 + 三组字段 + 右下两个按钮。"""
+
     openProjectRequest = pyqtSignal(Path)
+    cancelRequested = pyqtSignal()
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent=parent)
 
-        # Main Form
-        # =========
+        self.form = _NewProjectForm(self)
 
-        self.projectForm = _NewProjectForm(self)
+        self.body = QWidget(self)
+        self.body.setContentsMargins(0, 0, 0, 0)
 
-        self.scrollArea = QScrollArea(self)
-        self.scrollArea.setWidget(self.projectForm)
-        self.scrollArea.setWidgetResizable(True)
-        self.scrollArea.setHorizontalScrollBarPolicy(QtScrollAsNeeded)
-        self.scrollArea.setVerticalScrollBarPolicy(QtScrollAsNeeded)
+        self.scroll = QScrollArea(self)
+        self.scroll.setWidget(self.body)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll.setVerticalScrollBarPolicy(QtScrollAsNeeded)
 
-        # Assemble
-        # ========
+        self.title = QLabel(self.tr("新建小说"), self.body)
+        self.title.setFont(_px(self, 22, bold=True))
+        self.lead = QLabel(self.tr("起一个名字，选好存在哪儿；下面两组决定这本小说建出来是什么骨架。"), self.body)
+        self.lead.setFont(_px(self, 12))
 
-        self.outerBox = QVBoxLayout()
-        self.outerBox.addWidget(self.scrollArea)
-        self.outerBox.setContentsMargins(0, 0, 0, 0)
+        self.btnCancel = SHARED.theme.getStandardButton(nwStandardButton.CANCEL, self.body)
+        self.btnCancel.setText(self.tr("取消"))
+        # Custom: 图纸上这两个键是纯文字，不带标准按钮自带的图标
+        self.btnCancel.setIcon(QIcon())
+        self.btnCancel.clicked.connect(self.cancelRequested)
 
-        self.setLayout(self.outerBox)
+        self.btnCreate = SHARED.theme.getStandardButton(nwStandardButton.CREATE, self.body)
+        self.btnCreate.setText(self.tr("创建小说"))
+        self.btnCreate.setIcon(QIcon())
+        self.btnCreate.clicked.connect(self.createNewProject)
 
-        # Styles
-        # ======
+        # Custom: 这两个键原来是系统原生样式（灰底、方角、带边线），图纸上
+        # 是一个描边次键 + 一个实心主键，这里按 palette 现算，换主题跟着走
+        pal = self.palette()
+        ink = pal.color(QPalette.ColorRole.WindowText)
+        r, g, b = ink.red(), ink.green(), ink.blue()
+        self.btnCancel.setStyleSheet(
+            "QPushButton { background: transparent; color: rgba(%d,%d,%d,0.80);"
+            " border: 1px solid rgba(%d,%d,%d,0.26); border-radius: 6px;"
+            " padding: 0 20px; min-height: 33px; font-size: 13px; }"
+            "QPushButton:hover { background: rgba(%d,%d,%d,0.07);"
+            " border-color: rgba(%d,%d,%d,0.40); }"
+            % (r, g, b, r, g, b, r, g, b, r, g, b)
+        )
+        # Custom: 实心主键的字色原来硬编码成米白（浅色下正好是深底浅字），
+        # 到深色主题就变成米白底米白字、字看不见。跟设置页/小说设置同一套口径：
+        # 底取墨色、字取 palette 的 Base，浅色深色都成立
+        base = pal.color(QPalette.ColorRole.Base)
+        self.btnCreate.setStyleSheet(
+            "QPushButton { background: rgb(%d,%d,%d); color: %s;"
+            " border: none; border-radius: 6px; padding: 0 22px;"
+            " min-height: 33px; font-size: 13px; font-weight: 600; }"
+            "QPushButton:hover { background: rgba(%d,%d,%d,0.86); }"
+            % (r, g, b, base.name(), r, g, b)
+        )
 
-        base = self.palette().base().color()
-        base.setAlpha(PANEL_ALPHA)
+        # Custom: 整块内容（标题 + 三组字段 + 底部两键）作为一个整体，
+        # 在页面里上下左右居中——船长 2026-12-29「作为整体，在一个页面或者弹窗里」。
+        # 内容块宽度定死 = 字段左缩进 + 字段宽，字段右缘因此落在块右缘上，
+        # 底部两个键的右缘也跟着自然对齐，不再需要事后校正。
+        self.content = QWidget(self.body)
+        self.content.setFixedWidth(CONTENT_W)
 
-        panelPalette = self.palette()
-        panelPalette.setColor(QPalette.ColorRole.Base, base)
-        panelPalette.setColor(QPalette.ColorRole.Window, base)
+        self.box = QVBoxLayout()
+        self.box.setContentsMargins(0, 0, 0, 0)
+        self.box.setSpacing(0)
+        self.box.addWidget(self.title, 0, QtAlignLeft)
+        self.box.addSpacing(10)
+        self.box.addWidget(self.lead, 0, QtAlignLeft)
+        self.box.addSpacing(20)
+        self.box.addWidget(self.form, 0)
+        self.box.addStretch(1)
+        self.box.addSpacing(14)
 
-        self.scrollArea.setFrameStyle(QFrame.Shape.NoFrame)
-        self.scrollArea.setPalette(panelPalette)
-        self.projectForm.setPalette(panelPalette)
+        self.btnRow = QHBoxLayout()
+        self.btnRow.setContentsMargins(0, 0, 0, 0)
+        self.btnRow.setSpacing(10)
+        self.btnRow.addStretch(1)
+        self.btnRow.addWidget(self.btnCancel)
+        self.btnRow.addWidget(self.btnCreate)
+        self.box.addLayout(self.btnRow)
+
+        self.content.setLayout(self.box)
+
+        self.outer = QVBoxLayout()
+        self.outer.setContentsMargins(PAGE_PAD, 25, PAGE_PAD, 18)
+        self.outer.addStretch(1)
+        self.outer.addWidget(self.content, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.outer.addStretch(1)
+
+        self.body.setLayout(self.outer)
+
+        self.rootBox = QVBoxLayout()
+        self.rootBox.setContentsMargins(0, 0, 0, 0)
+        self.rootBox.addWidget(self.scroll)
+        self.setLayout(self.rootBox)
 
     ##
-    #  Public Functions
+    #  Public
     ##
 
-    def enterForm(self, template: bool = False) -> None:
-        """Prepare the form for a new project, blank or from a template."""
-        self.projectForm.setFillMode(template=template)
-        self.projectForm.enterForm()
-
-    ##
-    #  Public Slots
-    ##
+    def enterForm(self, template: bool = False, copy: bool = False) -> None:
+        """Prepare the form and focus the name box."""
+        self.form.setFillMode(template=template, copy=copy)
+        self.form.enterForm()
 
     @pyqtSlot()
     def createNewProject(self) -> None:
-        """Create a new project from the data in the form."""
-        data = self.projectForm.getProjectData()
+        """Create a new project from the form data."""
+        data = self.form.getProjectData()
         if not data.get("name"):
-            SHARED.error(self.tr("A project name is required."))
+            # Custom: 原来这句是英文且只弹窗，现在中文提示，并把焦点送回名字框
+            SHARED.error(self.tr("还没填小说名称。"))
+            self.form.enterForm()
             return
-        if self.projectForm.needsTemplate():
+        if self.form.needsTemplate():
             SHARED.error(
                 self.tr(
-                    "还没有选择模板文件夹。把上面「预填小说」选成「模板文件夹…」挑一个，"
-                    "或回到列表改用「空白小说」。"
+                    "还没有选择模板文件夹。点「换一个」选成「模板文件夹…」挑一个，"
+                    "或改用「空白小说」。"
                 )
             )
             return
         builder = ProjectBuilder()
         if builder.buildProject(data) and (path := builder.projPath):
             self.openProjectRequest.emit(path)
-        return
 
 
 class _NewProjectForm(QWidget):
+    """新建小说的字段区。字段语义与 0.2 版完全一致，只重排版式。"""
+
     FILL_BLANK = 0
     FILL_SAMPLE = 1
     FILL_COPY = 2
@@ -833,149 +1381,69 @@ class _NewProjectForm(QWidget):
         self._comboIndex = self.IDX_BLANK
 
         iPx = SHARED.theme.baseIconHeight
-        iSz = SHARED.theme.baseIconSize
 
-        # Project Settings
-        # ================
+        # 一 这是哪本书
+        # =============
 
-        # Project Name
         self.projName = QLineEdit(self)
         self.projName.setMaxLength(200)
-        self.projName.setPlaceholderText(self.tr("你的小说名称"))
+        self.projName.setPlaceholderText(self.tr("如：雨夜列车"))
+        self.projName.setFixedWidth(FIELD_W)
         self.projName.textChanged.connect(self._updateProjPath)
 
-        # Custom: 2026-12-27 按船长的原型图标必填。星号在译文之后再加，
-        # 不能写成 tr("*项目名称")——整条映射对不上，会掉回英文原文。
-        self.projNameLabel = QLabel("*" + self.tr("Project Name"), self)
-        self.projNameLabel.setBuddy(self.projName)
-
-        # Author
         self.projAuthor = QLineEdit(self)
         self.projAuthor.setMaxLength(200)
-        self.projAuthor.setPlaceholderText(self.tr("作者名称，选填"))
+        self.projAuthor.setPlaceholderText(self.tr("如：冯逸飞"))
         self.projAuthor.setText(CONFIG.lastAuthor)
+        self.projAuthor.setFixedWidth(FIELD_W)
 
-        self.projAuthorLabel = QLabel(self.tr("Author"), self)
-        self.projAuthorLabel.setBuddy(self.projAuthor)
-
-        # Project Path
         self.projPath = QLineEdit(self)
         self.projPath.setReadOnly(True)
+        self.projPath.setFixedWidth(ROW_FIELD_W)
 
-        # Custom: 2026-12-27 按原型把文件夹小图标换成文字按钮「选择存储位置」。
         self.browsePath = SHARED.theme.getStandardButton(nwStandardButton.BROWSE, self)
-        self.browsePath.setText(self.tr("选择存储位置"))
-        self.browsePath.setToolTip(self.tr("选择存储位置"))
+        self.browsePath.setText(self.tr("选择"))
+        # Custom: 键与输入框右边缘对齐——宽 96，输入框让出 96+10
+        self.browsePath.setFixedWidth(BTN_W)
+        self.browsePath.setIcon(QIcon())
+        self.browsePath.setToolTip(self.tr("选择保存位置"))
         self.browsePath.clicked.connect(self._doBrowse)
+        _outlineButton(self.browsePath, CTRL_H)
 
-        self.projPathLabel = QLabel(self.tr("Project Path"), self)
-        self.projPathLabel.setBuddy(self.projPath)
-        self.projPathLabel.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-
-        self.pathBox = QHBoxLayout()
-        self.pathBox.setContentsMargins(0, 0, 0, 0)
-        # Custom: 2026-12-27 船长定「选择存储位置距离框 5 像素」：原来按钮左边线
-        # 和路径框右边线贴在一起（实测 0 间距），这里给 LABEL_GAP。
-        self.pathBox.setSpacing(LABEL_GAP)
-        # Custom: 2026-12-27 船长定「存储位置的文本框和作者长度一致」。这一行不用
-        # QFormLayout 的标签列：路径框要固定 520，后面还跟一个「选择存储位置」，
-        # 两样放进表单字段格时格子按 520 算，按钮会叠到框上（实测重叠 134 设备像素）。
-        # 所以这一行整行自己排：手工占位标签（宽度由 _applyBlockWidth 对齐标签列）
-        # ＋ 路径框 ＋ 按钮 ＋ 弹簧。
-        self.pathBox.addWidget(self.projPathLabel)
-        self.pathBox.addWidget(self.projPath)
-        self.pathBox.addWidget(self.browsePath)
-        self.pathBox.addStretch(1)
-
-        self.pathRowWidget = QWidget(self)
-        self.pathRowWidget.setLayout(self.pathBox)
-
-        # Prefill / Template
-        self.projFillCombo = QComboBox(self)
-        self.projFillCombo.addItem(self.tr("Create a fresh project"))  # IDX_BLANK
-        self.projFillCombo.addItem(self.tr("Create an example project"))  # IDX_SAMPLE
-        self.projFillCombo.addItem(self.tr("模板文件夹…"))  # IDX_TEMPLATE
-        self.projFillCombo.addItem(self.tr("Copy an existing project"))  # IDX_COPY
-        self.projFillCombo.currentIndexChanged.connect(self._fillChanged)
+        # 二 骨架怎么搭
+        # =============
 
         self.projFill = QLineEdit(self)
         self.projFill.setReadOnly(True)
-        self.projFill.setVisible(False)
+        self.projFill.setFixedWidth(ROW_FIELD_W)
 
-        self.fillBox = QHBoxLayout()
-        self.fillBox.addWidget(self.projFillCombo, 1)
-        self.fillBox.addWidget(self.projFill, 2)
+        self.btnSwap = QPushButton(self.tr("换一个"), self)
+        self.btnSwap.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnSwap.setFixedWidth(BTN_W)
+        self.btnSwap.clicked.connect(self._openSwapMenu)
+        _outlineButton(self.btnSwap, CTRL_H)
 
-        self.projFillLabel = QLabel(self.tr("预填小说"), self)
-        self.projFillLabel.setBuddy(self.projFillCombo)
+        # 隐藏的预填选择器：状态仍由它驱动，只是不再画在表单上
+        from PyQt6.QtWidgets import QComboBox
 
-        # Project Form
-        # Custom: 2026-12-27 一行人压紧，三处标题间距 16→12，表单行距收到 8，
-        # 目的是让整页在 820×600 里不出现滚动条。控件与项数一项没动。
-        # 船长后来按原型补了一条：标签右对齐、控件限宽，别把输入框拉满整窗。
-        self.projectForm = QFormLayout()
-        self.projectForm.setAlignment(QtAlignLeft)
-        self.projectForm.setLabelAlignment(QtAlignRightMiddle)
-        # Custom: 2026-12-27 船长拿参考图定行间距：四行之间要拉开，40~50 设备
-        # 像素，本机 200% 缩放即 20 逻辑像素（ROW_GAP）。
-        self.projectForm.setVerticalSpacing(ROW_GAP)
-        # Custom: 2026-12-27 船长定「标签和框之间 5 像素」：原来标签右边缘和输入框
-        # 左边线贴在一起（实测 0 间距），这里给每行留 LABEL_GAP。
-        self.projectForm.setHorizontalSpacing(LABEL_GAP)
-        self.projectForm.addRow(self.projFillLabel, self.fillBox)
-        self.projectForm.addRow(self.projNameLabel, self.projName)
-        self.projectForm.addRow(self.projAuthorLabel, self.projAuthor)
-        # Custom: 2026-12-27 路径这一行整行铺开（自带标签），理由见 pathBox 处注释。
-        self.projectForm.addRow(self.pathRowWidget)
+        self.projFillCombo = QComboBox(self)
+        self.projFillCombo.addItem(self.tr("空白小说（不用模板）"))  # IDX_BLANK
+        self.projFillCombo.addItem(self.tr("示例小说"))  # IDX_SAMPLE
+        self.projFillCombo.addItem(self.tr("模板文件夹…"))  # IDX_TEMPLATE
+        self.projFillCombo.addItem(self.tr("复制现有小说…"))  # IDX_COPY
+        self.projFillCombo.currentIndexChanged.connect(self._fillChanged)
+        self.projFillCombo.hide()
 
-        # Custom: 2026-12-27 按原型把四个输入区限宽到 520，右侧留白，
-        # 免得窗口一宽就变成一根长条。
-        # Custom: 2026-12-27 船长定「存储位置的文本框和作者长度一致」：路径框和上面
-        # 三行同一个限宽 520，宽出来的那截留给「选择存储位置」按钮，不再和它平分。
-        for _w in (self.projFillCombo, self.projName, self.projAuthor, self.projPath):
-            _w.setMaximumWidth(520)
-        self.projPath.setMinimumWidth(520)
-
-        # Chapters and Scenes
-        # ===================
-
-        self.numChapters = NSpinBox(self, minVal=0, maxVal=200)
-        self.numChapters.setFixedNumbersWidth(3)
+        self.numChapters = _NumBox(self, minVal=0, maxVal=200)
         self.numChapters.setValue(0)
-        self.numChapters.setToolTip(self.tr("Set to 0 to only add scenes"))
+        self.numChapters.setFixedWidth(NUM_W)
 
-        self.chapterBox = NWrappedWidgetBox(self.tr("Add {0} chapter documents"), self.numChapters)
-        self.chapterBox.addStretch(1)
-
-        self.numScenes = NSpinBox(self, minVal=0, maxVal=200)
-        self.numScenes.setFixedNumbersWidth(3)
+        self.numScenes = _NumBox(self, minVal=0, maxVal=200)
         self.numScenes.setValue(0)
+        self.numScenes.setFixedWidth(NUM_W)
 
-        # Custom: 2026-12-27 按原型把「将」改成「添加」，两行都是「添加…」。
-        self.sceneBox = NWrappedWidgetBox(self.tr("添加 {0} 场景文档（到每个章节）"), self.numScenes)
-        self.sceneBox.addStretch(1)
-
-        self.novelForm = QVBoxLayout()
-        self.novelForm.setContentsMargins(0, 0, 0, 0)
-        self.novelForm.setSpacing(10)
-
-        # Custom: 2026-12-27 按原型把这两行缩进一格：船长的图里「添加」不顶版心左边，
-        # 数字框要落在上面四行的输入列上。控件不变，两行仍各占一行。
-        self.chapterRow = QHBoxLayout()
-        self.chapterRow.setContentsMargins(0, 0, 0, 0)
-        self.chapterRow.addSpacing(INFILL_INDENT)
-        self.chapterRow.addLayout(self.chapterBox)
-
-        self.sceneRow = QHBoxLayout()
-        self.sceneRow.setContentsMargins(0, 0, 0, 0)
-        self.sceneRow.addSpacing(INFILL_INDENT)
-        self.sceneRow.addLayout(self.sceneBox)
-
-        self.novelForm.addLayout(self.chapterRow)
-        self.novelForm.addLayout(self.sceneRow)
-
-        # Project Notes
-        # =============
+        # 三 顺手建文件夹
+        # ===============
 
         self.addPlot = NSwitch(self, height=iPx)
         self.addPlot.setChecked(True)
@@ -992,222 +1460,108 @@ class _NewProjectForm(QWidget):
         self.addNotes = NSwitch(self, height=iPx)
         self.addNotes.setChecked(False)
 
-        # Custom: 2026-12-27 船长看截图指出「左右分列却混着、没对齐」。
-        # 网格按内容定列宽，两列宽度不等，开关就没落在一条线上；单靠
-        # setColumnStretch 只分剩余空间，改不了列宽本身。现在两列各自
-        # 是一个定宽容器、内部是「标签 + 弹簧 + 开关」的行，于是同一列
-        # 两行的开关必然同 x，左右两列也等宽。文字仍是上游那四条，一字未改。
-        self.notesForm = QHBoxLayout()
-        # Custom: 2026-12-27 船长定「为位置笔记添加离版心 5 像素」：两列整体
-        # 右移一档，不再压在版心左边线上。
-        # Custom: 2026-12-27 船长定「笔记两行和章节场景的『添加』两字左对齐」：
-        # 笔记行也从 INFILL_INDENT 起排，后面的开关、右列顺延即可。
-        self.notesForm.setContentsMargins(INFILL_INDENT, 0, 0, 0)
-        self.notesForm.setSpacing(72)
-
-        def _addNoteRow(col: QVBoxLayout, text: str, switch: NSwitch) -> None:
-            row = QHBoxLayout()
-            row.setContentsMargins(0, 0, 0, 0)
-            row.setSpacing(8)
-            row.addWidget(QLabel(text, self))
-            row.addStretch(1)
-            row.addWidget(switch)
-            col.addLayout(row)
-
-        self.notesColA = QVBoxLayout()
-        self.notesColA.setContentsMargins(0, 0, 0, 0)
-        self.notesColA.setSpacing(8)
-        _addNoteRow(self.notesColA, self.tr("Add a folder for plot notes"), self.addPlot)
-        _addNoteRow(self.notesColA, self.tr("Add a folder for location notes"), self.addWorld)
-
-        self.notesColB = QVBoxLayout()
-        self.notesColB.setContentsMargins(0, 0, 0, 0)
-        self.notesColB.setSpacing(8)
-        _addNoteRow(self.notesColB, self.tr("Add a folder for character notes"), self.addChar)
-        _addNoteRow(self.notesColB, self.tr("Add example notes to the above"), self.addNotes)
-
-        self.notesColAWidget = QWidget(self)
-        self.notesColAWidget.setContentsMargins(0, 0, 0, 0)
-        self.notesColAWidget.setLayout(self.notesColA)
-
-        self.notesColBWidget = QWidget(self)
-        self.notesColBWidget.setContentsMargins(0, 0, 0, 0)
-        self.notesColBWidget.setLayout(self.notesColB)
-
-        # Custom: 2026-12-27 两列取同一宽度，取的是两列自然宽度里大的那个，
-        # 所以开关紧跟在本列最长那条文字后面（原型就是这个关系：开关贴列右），
-        # 又因为两列等宽，左列与右列的开关也落在同一条竖线上。
-        # 用最小宽度而不是固定宽度，字号变大时列跟着长，文字不会被挤掉。
-        self.colWidth = max(
-            NOTES_COL_WIDTH,
-            self.notesColAWidget.sizeHint().width(),
-            self.notesColBWidget.sizeHint().width(),
-        )
-        self.notesColAWidget.setMinimumWidth(self.colWidth)
-        self.notesColBWidget.setMinimumWidth(self.colWidth)
-
-        self.notesForm.addWidget(self.notesColAWidget)
-        self.notesForm.addWidget(self.notesColBWidget)
-        self.notesForm.addStretch(1)
-
         # Assemble
         # ========
 
-        self.lblChSc = NColorLabel(self.tr("Chapters and Scenes"), self, scale=1.15, bold=True)
-        # Custom: 2026-12-27 按原型改名，只动字面，功能不变。
-        self.lblNotes = NColorLabel(self.tr("小说笔记"), self, scale=1.15, bold=True)
-        self.lblNew = NColorLabel(self.tr("Create New Project"), self, scale=1.15, bold=True)
+        self.secOne = self._sectionLabel(self.tr("一　这是哪本书"))
+        self.secTwo = self._sectionLabel(self.tr("二　骨架怎么搭"))
+        self.secThree = self._sectionLabel(self.tr("三　顺手建文件夹"))
 
-        # Custom: 2026-12-27 间距按原型定节奏：标题与它下面第一行留 TITLE_GAP，
-        # 分组之间空一档（28），分组标题贴着自己的内容（TITLE_GAP）。
-        # 原来是三处都 12，看着既没有分组感、标题也不贴内容；
-        # 后来船长圈图说标题与首行 6 太近，于是单独拆出 TITLE_GAP。
-        self.extraBox = QVBoxLayout()
-        self.extraBox.setContentsMargins(0, 0, 0, 0)
-        self.extraBox.setSpacing(0)
-        self.extraBox.addWidget(self.lblChSc)
-        self.extraBox.addSpacing(TITLE_GAP)
-        self.extraBox.addLayout(self.novelForm)
-        self.extraBox.addSpacing(GROUP_GAP)
-        self.extraBox.addWidget(self.lblNotes)
-        self.extraBox.addSpacing(TITLE_GAP)
-        self.extraBox.addLayout(self.notesForm)
+        self.body = QWidget(self)
+        self.body.setMaximumWidth(FORM_W)
 
-        self.extraWidget = QWidget(self)
-        self.extraWidget.setLayout(self.extraBox)
-        self.extraWidget.setContentsMargins(0, 0, 0, 0)
+        self.box = QVBoxLayout()
+        self.box.setContentsMargins(0, 0, 0, 0)
+        self.box.setSpacing(0)
+        self.box.addWidget(self.secOne, 0, QtAlignLeft)
+        self.box.addSpacing(8)
+        self.box.addLayout(self._stackedField(self.tr("小说名称"), self.projName))
+        self.box.addSpacing(ROW_GAP)
+        self.box.addLayout(self._stackedField(self.tr("作者"), self.projAuthor))
+        self.box.addSpacing(ROW_GAP)
+        self.box.addLayout(self._stackedRow(self.tr("保存位置"), self.projPath, self.browsePath))
+        self.box.addSpacing(SECTION_GAP)
+        self.box.addWidget(self.secTwo, 0, QtAlignLeft)
+        self.box.addSpacing(8)
+        self.box.addLayout(self._stackedRow(self.tr("预填"), self.projFill, self.btnSwap))
+        self.box.addSpacing(ROW_GAP)
+        self.box.addLayout(self._numRow(self.tr("章节数"), self.numChapters, self.tr("个章节文档")))
+        self.box.addSpacing(ROW_GAP)
+        self.box.addLayout(
+            self._numRow(self.tr("场景数"), self.numScenes, self.tr("个场景文档（每个章节各一份）"))
+        )
+        self.box.addSpacing(SECTION_GAP)
+        self.box.addWidget(self.secThree, 0, QtAlignLeft)
+        self.box.addSpacing(10)
+        self.box.addLayout(self._notesRow())
+        self.box.addStretch(1)
 
-        self.formBox = QVBoxLayout()
-        # Custom: 2026-12-27 船长圈标题说「四个字距版心和左侧距版心一样宽」：内容区
-        # 顶部也要留 PAGE_PAD（原来 0，标题几乎贴着卡片上边）。
-        self.formBox.setContentsMargins(0, PAGE_PAD, 0, 0)
-        self.formBox.setSpacing(0)
-        self.formBox.addWidget(self.lblNew)
-        self.formBox.addSpacing(TITLE_GAP)
-        self.formBox.addLayout(self.projectForm)
-        self.formBox.addSpacing(GROUP_GAP)
-        self.formBox.addWidget(self.extraWidget)
-        self.formBox.addStretch(1)
-
-        # Custom: 2026-12-27 按原型把整块表单限宽并靠左，右侧留白。
-        # 不限宽的话窗口一宽，输入框和笔记两列都被拉成一条长带，看着还是散。
-        # 底部按钮行用的是同一个 FORM_WIDTH，两者右边界才对得上。
-        # 注意：这里不靠「把容器设成定宽」来限宽。容器放在左对齐的布局里时，
-        # 布局只按 sizeHint 取宽，setFixedWidth 会被忽略（实测 620 不生效）。
-        # 现在容器铺满整页，改用 formBox 的右边距把内容压到 FORM_WIDTH 以内，
-        # 块右边界由 setBlockWidth() 每次算出来。
-        self.formBody = QWidget(self)
-        self.formBody.setContentsMargins(0, 0, 0, 0)
-        self.formBody.setLayout(self.formBox)
-
-        self.blockWidth = FORM_WIDTH
+        self.body.setLayout(self.box)
 
         self.rootBox = QHBoxLayout()
         self.rootBox.setContentsMargins(0, 0, 0, 0)
-        self.rootBox.addWidget(self.formBody, 1)
+        self.rootBox.addWidget(self.body, 0)
+        self.rootBox.addStretch(1)
         self.setLayout(self.rootBox)
 
         self._updateProjPath()
         self._updateFillInfo()
+        self._applyFormSkin()
 
-    ##
-    #  Events
-    ##
+    def _applyFormSkin(self) -> None:
+        """Custom: 输入框照设置页那套——淡底、1px 细框、圆角、行高 40。
 
-    def resizeEvent(self, event: QResizeEvent) -> None:
-        """Re-apply the block width when the page itself changes size."""
-        super().resizeEvent(event)
-        self._applyBlockWidth()
-        return
-
-    ##
-    #  Public Functions
-    ##
-
-    def setBlockWidth(self, width: int) -> None:
-        """Set the width of the whole form block.
-
-        Custom: 2026-12-27 由欢迎窗统一下发同一个宽度，按钮行与表单块才不会
-        各按各的算式取宽、右边界错开。
+        数值全部取 gui/tokens.py，颜色由 palette 现算；换主题、调规范都只改一处。
         """
-        self.blockWidth = max(320, width)
-        self._applyBlockWidth()
-        return
+        ink = self.palette().color(QPalette.ColorRole.WindowText)
+        r, g, b = ink.red(), ink.green(), ink.blue()
 
-    def contentHeight(self) -> int:
-        """Return the natural height of the form content.
+        def _rgba(alpha: float) -> str:
+            return "rgba(%d,%d,%d,%.2f)" % (r, g, b, alpha)
 
-        Custom: 2026-12-27 卡片不再拉满窗口，改按内容高度撑；这里给的是
-        「标题到最后一行的正文高度」，不含卡片下沿那段留白。
-        """
-        return max(0, self.formBody.sizeHint().height())
-
-    def bottomPad(self, page: QWidget | None = None) -> int:
-        """Return the blank the card must keep below the last row.
-
-        Custom: 2026-12-27 船长定「底部和小说笔记距离左边的宽度一致」：
-        这段留白不填死数字，直接量出来 —— 笔记行距卡片左边的距离。
-        量的是「页面」坐标（页面本身就是那张白卡片），不是表单自身坐标，
-        因为滚动区与卡片之间还有几像素的边框，用自身坐标量会差一点。
-        """
-        target = page if page is not None else self
-        inset = self.notesColAWidget.mapTo(target, QPoint(0, 0)).x()
-        return max(PAGE_PAD, inset)
-
-    def _applyBlockWidth(self) -> None:
-        """Turn the target width into paddings on the form layout.
-
-        Custom: 2026-12-27 左边统一留 PAGE_PAD（船长圈图：版心离字太近），
-        右边按「页宽 − 留白 − 块宽」补足，块右边界才不会跟着窗口乱跑。
-        """
-        # Custom: 2026-12-27 用父控件（滚动区视口）的宽度算右边距，别用自己的
-        # width()：自己的宽度又被最小宽度撑住，一旦变窄就锁死，横向滚动条再也
-        # 收不回去。再留 2 像素余量，避免整数化后正好等于视口宽而出条。
-        host = self.parentWidget()
-        avail = host.width() if host is not None else self.width()
-        slack = max(PAGE_PAD, avail - PAGE_PAD - self.blockWidth - 2)
-        margins = self.formBox.contentsMargins()
-        if margins.right() != slack or margins.left() != PAGE_PAD:
-            self.formBox.setContentsMargins(
-                PAGE_PAD, margins.top(), slack, margins.bottom()
-            )
-        self._fitPathRow()
-        return
-
-    def _fitPathRow(self) -> None:
-        """Line the path row up with the form's label column.
-
-        Custom: 2026-12-27 路径行是自己排的整行，标签宽度要跟三行表单的标签列同宽
-        （右对齐），路径框固定 520 和作者框等长，按钮顺延到它右边；窗口太窄时
-        路径框按剩余宽度缩，别把按钮挤出内容区。
-        """
-        labelCol = max(
-            self.projFillLabel.sizeHint().width(),
-            self.projNameLabel.sizeHint().width(),
-            self.projAuthorLabel.sizeHint().width(),
+        css = (
+            "QLineEdit, QComboBox, QAbstractSpinBox {"
+            " background: %s; color: %s;"
+            " border: 1px solid %s; border-radius: %dpx;"
+            " padding: 0 %dpx; min-height: %dpx; font-size: %dpx; }"
+            "QLineEdit:hover, QComboBox:hover, QAbstractSpinBox:hover {"
+            " border-color: %s; }"
+            "QLineEdit:focus, QComboBox:focus, QAbstractSpinBox:focus {"
+            " border-color: %s; }"
+            # Custom: 数字框右侧要给自绘的上下三角留位（见 _NumBox）
+            "QAbstractSpinBox { padding: 0 %dpx 0 %dpx; }"
+        ) % (
+            _rgba(A_FILL),
+            _rgba(A_TEXT_TITLE),
+            _rgba(A_BORDER),
+            CTRL_RADIUS,
+            CTRL_PAD_X,
+            CTRL_H - 2,
+            FS_INPUT,
+            _rgba(A_BORDER_HOVER),
+            _rgba(A_BORDER_FOCUS),
+            SPIN_BTN_W + 4,
+            CTRL_PAD_X,
         )
-        if self.projPathLabel.width() != labelCol:
-            self.projPathLabel.setFixedWidth(labelCol)
-        btnW = self.browsePath.sizeHint().width()
-        room = self.blockWidth - labelCol - 2 * LABEL_GAP - btnW
-        pathW = max(320, min(520, room))
-        if self.projPath.width() != pathW:
-            self.projPath.setFixedWidth(pathW)
-        # Custom: 2026-12-27 窄窗口里路径框得让位给按钮，这时上三行也收到同一个
-        # 宽度，否则「等长」只在宽窗口成立。
-        for _w in (self.projFillCombo, self.projName, self.projAuthor):
-            if _w.maximumWidth() != pathW:
-                _w.setMaximumWidth(pathW)
-        return
+        self.setStyleSheet(css)
+
+    ##
+    #  Public
+    ##
 
     def enterForm(self) -> None:
         """Focus the project name field when entering the form."""
         self.projName.setFocus()
         self.projName.selectAll()
 
-    def setFillMode(self, template: bool = False) -> None:
-        """Reset the form to blank mode, or start the template flow."""
-        if template:
+    def setFillMode(self, template: bool = False, copy: bool = False) -> None:
+        """Reset the form to blank mode, or start the template/copy flow."""
+        if copy:
+            if self.projFillCombo.currentIndex() != self.IDX_COPY:
+                self.projFillCombo.setCurrentIndex(self.IDX_COPY)
+            else:  # pragma: no cover
+                self._pickCopy()
+        elif template:
             if self.projFillCombo.currentIndex() != self.IDX_TEMPLATE:
                 self.projFillCombo.setCurrentIndex(self.IDX_TEMPLATE)
             else:  # pragma: no cover
@@ -1243,6 +1597,144 @@ class _NewProjectForm(QWidget):
         }
 
     ##
+    #  Internal
+    ##
+
+    def _sectionLabel(self, text: str) -> NColorLabel:
+        """The 「一 这是哪本书」 style group heading."""
+        label = NColorLabel(text, self, scale=0.92)
+        label.setStyleSheet("color: rgba(120,120,120,0.9);")
+        return label
+
+    def _label(self, text: str) -> QLabel:
+        label = QLabel(text, self)
+        label.setFixedWidth(LABEL_W)
+        label.setFont(_px(self, 12))
+        label.setAlignment(QtAlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        return label
+
+    def _stackLabel(self, text: str) -> QLabel:
+        """Custom: 上面是名字，下面是输入框——标签单独一行，12px 半透明。"""
+        label = QLabel(text, self)
+        label.setFont(_px(self, FS_LABEL))
+        pale = self.palette().color(QPalette.ColorRole.WindowText)
+        label.setStyleSheet(
+            "color: rgba({0},{1},{2},{3});".format(
+                pale.red(), pale.green(), pale.blue(), A_TEXT_LABEL
+            )
+        )
+        return label
+
+    def _stackedField(self, text: str, widget: QWidget) -> QVBoxLayout:
+        col = QVBoxLayout()
+        col.setContentsMargins(FIELD_INDENT, 0, 0, 0)
+        col.setSpacing(LABEL_GAP)
+        col.addWidget(self._stackLabel(text))
+        col.addWidget(widget)
+        return col
+
+    def _stackedRow(self, text: str, widget: QWidget, extra: QWidget) -> QVBoxLayout:
+        """Custom: 带右侧键的一行。宽度由栅格算出来，不手填数字——
+        输入框占 ROW_FIELD_W（= 字段宽 − 键宽 − 间距），键占 BTN_W，
+        两行右缘永远对齐。
+        """
+        widget.setFixedWidth(ROW_FIELD_W)
+        extra.setFixedWidth(BTN_W)
+
+        col = QVBoxLayout()
+        col.setContentsMargins(FIELD_INDENT, 0, 0, 0)
+        col.setSpacing(LABEL_GAP)
+        col.addWidget(self._stackLabel(text))
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(FIELD_GAP_X)
+        row.addWidget(widget, 0, Qt.AlignmentFlag.AlignVCenter)
+        row.addWidget(extra, 0, Qt.AlignmentFlag.AlignVCenter)
+        row.addStretch(1)
+        col.addLayout(row)
+        return col
+
+    def _numRow(self, text: str, spin: QSpinBox, suffix: str) -> QVBoxLayout:
+        """Custom: 数字行也照字段行——名字在上、框在下。
+
+        早先这里是「标签 + 数字框」横排，左缘落在 114 而不是 40，整页扫一遍
+        就看得出错位。改成叠放后左缘跟其它字段同源（UI-1 判据）。
+        """
+        col = QVBoxLayout()
+        col.setContentsMargins(FIELD_INDENT, 0, 0, 0)
+        col.setSpacing(LABEL_GAP)
+        col.addWidget(self._stackLabel(text))
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(FIELD_GAP_X)
+        row.addWidget(spin, 0, Qt.AlignmentFlag.AlignVCenter)
+        tail = QLabel(suffix, self)
+        tail.setFont(_px(self, FS_NOTE))
+        row.addWidget(tail, 0, Qt.AlignmentFlag.AlignVCenter)
+        row.addStretch(1)
+        col.addLayout(row)
+        return col
+
+    def _notesRow(self) -> QHBoxLayout:
+        """四个开关：开关在前、文字在后，两列。"""
+
+        def _item(text: str, switch: NSwitch) -> QHBoxLayout:
+            row = QHBoxLayout()
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(8)
+            row.addWidget(switch, 0, Qt.AlignmentFlag.AlignVCenter)
+            label = QLabel(text, self)
+            label.setFont(_px(self, 12))
+            row.addWidget(label, 0, Qt.AlignmentFlag.AlignVCenter)
+            return row
+
+        colA = QVBoxLayout()
+        colA.setContentsMargins(0, 0, 0, 0)
+        colA.setSpacing(NOTES_ROW_GAP)
+        colA.addLayout(_item(self.tr("情节笔记建文件夹"), self.addPlot))
+        colA.addLayout(_item(self.tr("章节笔记建文件夹"), self.addChar))
+
+        colB = QVBoxLayout()
+        colB.setContentsMargins(0, 0, 0, 0)
+        colB.setSpacing(NOTES_ROW_GAP)
+        colB.addLayout(_item(self.tr("位置笔记建文件夹"), self.addWorld))
+        colB.addLayout(_item(self.tr("在建好的文件夹里放示例注释"), self.addNotes))
+
+        # 左列宽度定死：右列起点由这个宽度决定，不跟着文字长度漂
+        leftCol = QWidget(self)
+        leftCol.setLayout(colA)
+        leftCol.setFixedWidth(NOTES_COL_W)
+
+        row = QHBoxLayout()
+        row.setContentsMargins(FIELD_INDENT, 0, 0, 0)
+        row.setSpacing(NOTES_COL_GAP)
+        row.addWidget(leftCol, 0, Qt.AlignmentFlag.AlignTop)
+        row.addLayout(colB)
+        row.addStretch(1)
+        return row
+
+    @pyqtSlot()
+    def _openSwapMenu(self) -> None:
+        """「换一个」：四种预填方式，选中后回到表单。"""
+        menu = QMenu(self)
+        for label, index in (
+            (self.tr("空白小说（不用模板）"), self.IDX_BLANK),
+            (self.tr("示例小说"), self.IDX_SAMPLE),
+            (self.tr("模板文件夹…"), self.IDX_TEMPLATE),
+            (self.tr("复制现有小说…"), self.IDX_COPY),
+        ):
+            action = qtAddAction(menu, label, data=index)
+            action.triggered.connect(self._swapTo)
+        menu.exec(self.btnSwap.mapToGlobal(self.btnSwap.rect().bottomLeft()))
+        menu.setParent(None)
+
+    @pyqtSlot()
+    def _swapTo(self) -> None:
+        action = self.sender()
+        if action is not None and isinstance(index := action.data(), int):
+            self.projFillCombo.setCurrentIndex(index)
+
+    ##
     #  Private Slots
     ##
 
@@ -1263,15 +1755,12 @@ class _NewProjectForm(QWidget):
     @pyqtSlot()
     def _syncSwitches(self) -> None:
         """Check if the add notes option should also be switched off."""
-        addPlot = self.addPlot.isChecked()
-        addChar = self.addChar.isChecked()
-        addWorld = self.addWorld.isChecked()
-        if not (addPlot or addChar or addWorld):
+        if not (self.addPlot.isChecked() or self.addChar.isChecked() or self.addWorld.isChecked()):
             self.addNotes.setChecked(False)
 
     @pyqtSlot(int)
     def _fillChanged(self, index: int) -> None:
-        """Dispatch a change of the prefill combo."""
+        """Dispatch a change of the prefill selector."""
         if index == self.IDX_BLANK:
             self._applyBlank()
         elif index == self.IDX_SAMPLE:
@@ -1282,26 +1771,6 @@ class _NewProjectForm(QWidget):
             self._pickCopy()
         else:  # pragma: no cover
             self._syncCombo()
-
-    @pyqtSlot()
-    def _setFillBlank(self) -> None:
-        """Set fill mode to blank project."""
-        self.projFillCombo.setCurrentIndex(self.IDX_BLANK)
-
-    @pyqtSlot()
-    def _setFillSample(self) -> None:
-        """Set fill mode to sample project."""
-        self.projFillCombo.setCurrentIndex(self.IDX_SAMPLE)
-
-    @pyqtSlot()
-    def _setFillCopy(self) -> None:
-        """Set fill mode to copy project."""
-        self.projFillCombo.setCurrentIndex(self.IDX_COPY)
-
-    @pyqtSlot()
-    def _setFillTemplate(self) -> None:
-        """Set fill mode to a template folder."""
-        self.projFillCombo.setCurrentIndex(self.IDX_TEMPLATE)
 
     ##
     #  Internal Functions
@@ -1351,36 +1820,35 @@ class _NewProjectForm(QWidget):
         self._updateFillInfo()
 
     def _syncCombo(self) -> None:
-        """Move the combo back to the mode that is actually active."""
+        """Move the selector back to the mode that is actually active."""
         self.projFillCombo.blockSignals(True)
         self.projFillCombo.setCurrentIndex(self._comboIndex)
         self.projFillCombo.blockSignals(False)
 
     def _updateFillInfo(self) -> None:
-        """Update the prefill label, the path box and the extra options."""
+        """Update the prefill text."""
         text = ""
-        label = self.tr("预填小说")
-        showPath = False
         if self._fillMode == self.FILL_BLANK:
-            text = self.tr("空白小说（不用模板）")
+            text = self.tr("空白 · 不套模板")
         elif self._fillMode == self.FILL_SAMPLE:
-            text = self.tr("示例小说")
+            text = self.tr("示例小说 · 带一份引导")
         elif self._fillMode == self.FILL_COPY:
-            showPath = True
-            label = self.tr("模板")
             if self._copyPath is None:
-                text = self.tr("还没选模板，选一个模板文件夹")
+                text = self.tr("还没选模板，点「换一个」挑一个")
             elif self._copyIsTemplate:
                 folder = self._copyPath.parent
                 text = self.tr("模板：{0}").format(folder.name or str(folder))
             else:
                 text = self.tr("复制自：{0}").format(str(self._copyPath))
-        else:  # pragma: no cover
-            pass
-
-        self.projFillLabel.setText(label)
         self.projFill.setText(text)
         self.projFill.setToolTip(text)
         self.projFill.setCursorPosition(0)
-        self.projFill.setVisible(showPath)
-        self.extraWidget.setVisible(self._fillMode == self.FILL_BLANK)
+
+
+def _px(widget: QWidget, size: int, *, bold: bool = False) -> QFont:
+    """A pixel-sized copy of the widget font."""
+    font = QFont(widget.font())
+    font.setPixelSize(size)
+    if bold:
+        font.setWeight(QFont.Weight.DemiBold)
+    return font

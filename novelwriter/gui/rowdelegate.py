@@ -127,6 +127,11 @@ class RowBandMixin:
 
     _actHandle: str | None
 
+    # Custom: a tree whose own delegate paints the active row (the project tree
+    # fills a faint band plus a 2px stem) sets this to False, otherwise the
+    # accent blue below shows through the band and the row turns bright blue.
+    accentFill: bool = True
+
     def _rowHandle(self, index: QModelIndex) -> str | None:
         """The handle behind a row, supplied by the tree."""
         raise NotImplementedError
@@ -140,7 +145,8 @@ class RowBandMixin:
         selected = bool(opt.state & QStyle.StateFlag.State_Selected)
 
         if active:
-            painter.fillRect(opt.rect, accentColour())
+            if self.accentFill:
+                painter.fillRect(opt.rect, accentColour())
         elif selected:
             painter.fillRect(opt.rect, faintColour())
 
@@ -156,7 +162,8 @@ class RowBandMixin:
             (selection := self.selectionModel()) and selection.isSelected(index)
         )
         if active:
-            painter.fillRect(rect, accentColour())
+            if self.accentFill:
+                painter.fillRect(rect, accentColour())
         elif selected:
             painter.fillRect(rect, faintColour())
         super().drawBranches(painter, rect, index)

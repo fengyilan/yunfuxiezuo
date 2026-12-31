@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 import unicodedata
 import uuid
 import weakref
@@ -36,7 +37,16 @@ from urllib.parse import urljoin
 from urllib.request import pathname2url
 
 from PyQt6.QtCore import QCoreApplication, QLocale, QMimeData, Qt, QUrl
-from PyQt6.QtGui import QAction, QDesktopServices, QFont, QFontDatabase, QFontInfo, QIcon
+from PyQt6.QtGui import (
+    QAction,
+    QColor,
+    QDesktopServices,
+    QFont,
+    QFontDatabase,
+    QFontInfo,
+    QIcon,
+    QPalette,
+)
 from PyQt6.QtWidgets import QMenu, QMenuBar, QStyle, QWidget
 
 from novelwriter.constants import nwConst, nwLabels, nwQuotes, nwUnicode, trConst
@@ -866,3 +876,35 @@ def openExternalPath(path: Path) -> bool:
         QDesktopServices.openUrl(QUrl(urljoin("file:", pathname2url(str(path)))))
         return True
     return False
+
+
+def tintWindowCaption(window: QWidget, colour: QColor) -> None:
+    """Custom: 把系统标题栏染成给定的底色。
+
+    对话框走的是 Windows 自己的标题栏，颜色由系统决定，和云桴米白这类
+    主题底色对不上，窗口顶上会横着一条冷灰。Windows 11 22H2 起 DWM 允许
+    指定标题栏底色和文字色，这里就按窗口自己的底色调过去。
+
+    非 Windows、或系统太旧不支持这两个属性时，调用不起作用、也不会抛错，
+    窗口仍是系统默认外观，不影响使用。
+    """
+    if not sys.platform.startswith("win"):
+        return  # pragma: no cover
+
+    try:
+        import ctypes
+
+        hwnd = int(window.winId())
+        dwm = ctypes.windll.dwmapi
+        # COLORREF 是 0x00bbggrr，红在最低位
+        caption = ctypes.c_int(colour.red() | colour.green() << 8 | colour.blue() << 16)
+        dwm.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(caption), ctypes.sizeof(caption))
+        ink = window.palette().color(QPalette.ColorRole.WindowText)
+        textCol = ctypes.c_int(ink.red() | ink.green() << 8 | ink.blue() << 16)
+        dwm.DwmSetWindowAttribute(hwnd, 36, ctypes.byref(textCol), ctypes.sizeof(textCol))
+        # 深色底要把标题栏切到"深色模式"，否则按钮和边框仍是浅色那套
+        if colour.lightness() < 110:
+            dark = ctypes.c_int(1)
+            dwm.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(dark), ctypes.sizeof(dark))
+    except Exception:
+        logger.debug("Could not tint the window caption", exc_info=True)

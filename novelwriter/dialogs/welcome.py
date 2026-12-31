@@ -45,13 +45,14 @@ from novelwriter.extensions.modified import NDialog
 from novelwriter.types import QtRoleAction, QtRoleDestruct
 
 if TYPE_CHECKING:
-    from PyQt6.QtGui import QCloseEvent
+    from PyQt6.QtGui import QCloseEvent, QShowEvent
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import (
     QBrush,
     QColor,
     QFont,
+    QPalette,
     QTextBlockFormat,
     QTextCharFormat,
     QTextCursor,
@@ -63,10 +64,18 @@ logger = logging.getLogger(__name__)
 # setMarkdown() does not honour a document stylesheet, so the numbers below are
 # applied to the document directly.
 TITLE_COLOR = "#1F6B33"
+TITLE_COLOR_DARK = "#6FBF8B"  # 深色主题下 #1F6B33 压在墨蓝底上读不出来
 TITLE_POINT_SIZE = 26.0
 BODY_POINT_SIZE = 13.5
 TITLE_LINE_HEIGHT = 130  # percent
 BODY_LINE_HEIGHT = 200   # percent
+
+# Custom: 版本记录这类页子比一封信长得多，二级标题是版本号、三级是「新增 / 变更 /
+# 修复」，三级全按一级的字号排会糊成一片大字。按层级给字号，行高也收紧一档。
+HEADING_POINT_SIZES = {1: TITLE_POINT_SIZE, 2: 15.5, 3: 12.5}
+LOG_LINE_HEIGHT = 160    # percent
+LOG_HEADING_GAP = 10     # 标题与下一段之间，像素
+LOG_ITEM_GAP = 10        # 条目与条目之间，像素
 
 # Custom: the letter sets its own font chain. Left to the system fallback, a
 # plain 云 in the title is picked up by a Japanese face (Yu Gothic carries
@@ -108,6 +117,9 @@ class GuiWelcome(NDialog):
         title: str = "",
         assetName: str = "",
         confName: str = "",
+        readOnly: bool = False,
+        dropSections: tuple[str, ...] = (),
+        anchor: str = "",
     ) -> None:
         super().__init__(parent=parent)
 
@@ -118,6 +130,17 @@ class GuiWelcome(NDialog):
         self.letterTitle = title or self.WINDOW_TITLE
         self.letterAsset = assetName or self.ASSET_NAME
         self.letterConfName = confName or self.LETTER_NAME
+        # Custom: 版本记录这类页子必须只显示随包那一份。配置目录里的同名副本
+        # 会盖住它，用户误存一次旧记录，之后每次打开看到的都是旧的——主题文件
+        # 就栽在这个覆盖顺序上，这里不再重演。
+        self.letterReadOnly = readOnly
+        # Custom: 二级标题里带这些字样的段落不出现在使用者面前。版本记录里有一
+        # 段「未发布」，写给自己看，装到别人机器上就不该露出来。
+        self.dropSections = dropSections
+        # Custom: 打开时直接停在某个标题上。版本记录一页很长，使用者点进来要
+        # 看的是手上这一版，不该让他自己往下翻。留空则照常停在页首。
+        self.anchor = anchor
+        self._anchored = False
         self._aligns: dict[str, Qt.AlignmentFlag] = {}
         self.setObjectName("GuiWelcome")
 
@@ -152,7 +175,7 @@ class GuiWelcome(NDialog):
         # run from source (the author's dev copy) may rewrite it. A packaged
         # build shows the letter read-only: no 编辑 button, and no line pointing
         # at a file in the config folder.
-        self.letterEditable = not getattr(sys, "frozen", False)
+        self.letterEditable = not getattr(sys, "frozen", False) and not self.letterReadOnly
         # Custom: the 编辑 button must not exist at all in a packaged build. A
         # child widget that is only kept out of the layout is still shown by
         # Qt, and it lands at the top-left of the page, over the text. Create
@@ -200,7 +223,7 @@ class GuiWelcome(NDialog):
         """Read the letter from the config folder, or fall back to the bundle."""
         custom = self._customPath()
         builtin = CONFIG.assetPath(self.letterAsset)
-        if custom.is_file():
+        if not self.letterReadOnly and custom.is_file():
             text = custom.read_text(encoding="utf-8")
             source = "正在显示你的自定义版本。文件：{0}".format(custom)
         elif builtin.is_file():
@@ -220,6 +243,7 @@ class GuiWelcome(NDialog):
         # markdown is parsed and the alignment is applied per block afterwards.
         # The editor keeps the original text, so the markers stay visible and
         # editable there.
+        text = self._dropSections(text)
         plain, self._aligns = self._splitAlignment(text)
         self.browser.setMarkdown(plain)
         self._applyLetterStyle()
@@ -230,6 +254,19 @@ class GuiWelcome(NDialog):
             source = source + "　行首加 >> 右对齐、^^ 居中。"
         self.sourceLabel.setText(source)
         self.sourceLabel.setVisible(self.letterEditable)
+
+    def _dropSections(self, text: str) -> str:
+        """Remove whole second-level sections whose heading carries a keyword."""
+        if not self.dropSections:
+            return text
+        keep: list[str] = []
+        skip = False
+        for line in text.splitlines():
+            if line.startswith("## "):
+                skip = any(word in line for word in self.dropSections)
+            if not skip:
+                keep.append(line)
+        return "\n".join(keep)
 
     def _splitAlignment(self, text: str) -> tuple[str, dict[str, Qt.AlignmentFlag]]:
         """Strip the paragraph alignment markers and map the text to a flag."""
@@ -258,16 +295,25 @@ class GuiWelcome(NDialog):
         ahead, and the skipped run keeps its old look.
         """
         doc = self.browser.document()
+        # Custom: 标题的绿在原主题里是定值，深色主题下几乎压在底色上看不出来。
+        # 底色偏暗时换一支亮一点的绿，两套主题都读得清。
+        base = self.palette().color(QPalette.ColorRole.Base)
+        titleColour = TITLE_COLOR if base.lightness() > 128 else TITLE_COLOR_DARK
+        bodyHeight = LOG_LINE_HEIGHT if self.letterReadOnly else BODY_LINE_HEIGHT
+        bodyGap = LOG_ITEM_GAP if self.letterReadOnly else 16
+        headingGap = LOG_HEADING_GAP if self.letterReadOnly else 24
+
         block = doc.begin()
         while block.isValid():
             bfmt = block.blockFormat()
-            isHeading = bfmt.headingLevel() > 0
+            level = bfmt.headingLevel()
+            isHeading = level > 0
             bfmt.setLineHeight(
-                TITLE_LINE_HEIGHT if isHeading else BODY_LINE_HEIGHT,
+                TITLE_LINE_HEIGHT if isHeading else bodyHeight,
                 int(QTextBlockFormat.LineHeightTypes.ProportionalHeight.value),
             )
-            bfmt.setTopMargin(0)
-            bfmt.setBottomMargin(24 if isHeading else 16)
+            bfmt.setTopMargin(18 if isHeading else 0)
+            bfmt.setBottomMargin(headingGap if isHeading else bodyGap)
 
             flag = self._aligns.get(block.text().strip())
             if flag is not None:
@@ -279,9 +325,15 @@ class GuiWelcome(NDialog):
             cfmt = QTextCharFormat()
             cfmt.setFontFamilies(LETTER_FONTS)
             if isHeading:
-                cfmt.setForeground(QBrush(QColor(TITLE_COLOR)))
-                cfmt.setFontWeight(QFont.Weight.Bold)
-                cfmt.setFontPointSize(TITLE_POINT_SIZE)
+                # 三级是「新增 / 变更 / 修复」这类分类标签，绿色但压一档透明度，
+                # 一行一处，扫读时能一眼分出分类，又不至于喧宾夺主。
+                cfmt.setForeground(QBrush(QColor(titleColour)))
+                cfmt.setFontWeight(
+                    QFont.Weight.Bold if level <= 2 else QFont.Weight.DemiBold
+                )
+                cfmt.setFontPointSize(
+                    HEADING_POINT_SIZES.get(level, TITLE_POINT_SIZE)
+                )
             else:
                 cfmt.setFontPointSize(BODY_POINT_SIZE)
 
@@ -334,6 +386,30 @@ class GuiWelcome(NDialog):
             return
         self._loadLetter()
         self._setEditing(False)
+
+    def showEvent(self, event: QShowEvent) -> None:
+        """Custom: roll to the anchor block once the page is laid out.
+
+        The scroll can only be computed after the document has a layout, which
+        does not exist until the widget is shown. Doing it once is enough; a
+        second show event would undo the reader's own scrolling.
+        """
+        super().showEvent(event)
+        if self._anchored or not self.anchor:
+            return
+        self._anchored = True
+        doc = self.browser.document()
+        layout = doc.documentLayout()
+        if layout is None:
+            return
+        block = doc.begin()
+        while block.isValid():
+            if self.anchor in block.text():
+                self.browser.verticalScrollBar().setValue(
+                    int(layout.blockBoundingRect(block).top())
+                )
+                return
+            block = block.next()
 
     def closeEvent(self, event: QCloseEvent) -> None:
         """Extend the close event."""

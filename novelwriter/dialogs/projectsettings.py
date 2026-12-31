@@ -28,14 +28,24 @@ import logging
 from datetime import date
 from pathlib import Path
 
-from PyQt6.QtCore import Qt, pyqtSignal, pyqtSlot
-from PyQt6.QtGui import QAction, QCloseEvent, QColor
+from PyQt6.QtCore import QCoreApplication, QPointF, QSize, Qt, pyqtSignal, pyqtSlot
+from PyQt6.QtGui import (
+    QAction,
+    QCloseEvent,
+    QColor,
+    QIcon,
+    QPainter,
+    QPaintEvent,
+    QPalette,
+    QPen,
+    QPolygonF,
+)
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QColorDialog,
     QDateEdit,
-    QDialogButtonBox,
     QFileDialog,
+    QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -54,12 +64,78 @@ from novelwriter.constants import nwLabels, trConst, trUnit
 from novelwriter.core.status import CUSTOM_COL, ItemStatus, StatusEntry
 from novelwriter.enum import nwItemClass, nwStandardButton, nwStatusShape, nwStdUnit, nwToolButton
 from novelwriter.extensions.configlayout import NColorLabel, NFixedPage, NScrollableForm
-from novelwriter.extensions.modified import NComboBox, NDialog, NIconButton, NSpinBox
+from novelwriter.extensions.modified import (
+    NComboBox,
+    NDialog,
+    NFlatIconButton,
+    NIconButton,
+    NSpinBox,
+)
 from novelwriter.extensions.pagedsidebar import NPagedSideBar
 from novelwriter.extensions.switch import NSwitch
-from novelwriter.types import QtRoleAccept, QtRoleReject, QtSizeMinimum, QtSizeMinimumExpanding, QtUserRole
+from novelwriter.gui.theme import TOOL_BUTTONS
+from novelwriter.types import QtSizeMinimum, QtSizeMinimumExpanding, QtUserRole
 
 logger = logging.getLogger(__name__)
+
+
+class _PanelButton(NFlatIconButton):
+    """Custom: 列表旁边那排图标小键。
+
+    NFlatIconButton 的 paintEvent 只画图标，QSS 的边框根本画不上去；这里在
+    super() 之后补一圈 1px 发丝框（墨色 0.20、圆角 6），跟设置页其它小键
+    一个口径。只在这一窗用，不动 app 级组件。
+    """
+
+    def paintEvent(self, event: QPaintEvent | None) -> None:
+        super().paintEvent(event)
+        ink = self.palette().color(QPalette.ColorRole.WindowText)
+        pen = QPen(QColor(ink.red(), ink.green(), ink.blue(), 51))
+        pen.setWidth(1)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 6, 6)
+
+
+def _flatButton(kind: nwToolButton, parent: QWidget) -> _PanelButton:
+    """Custom: 跟 SHARED.theme.getFlatButton 同一套图标与提示，只是换成带框的。"""
+    toolTip, icon = TOOL_BUTTONS.get(kind, ("", ""))
+    button = _PanelButton(parent, SHARED.theme.baseIconSize, icon)
+    button.setToolTip(QCoreApplication.translate("Button", toolTip))
+    return button
+
+
+class _SkinCombo(NComboBox):
+    """Custom: 本窗的下拉框。
+
+    QSS 里给 `QComboBox::drop-down` 定了宽度之后，系统自带的那个箭头就不再
+    画了，深色下看着就是个输入框（131 §3-1）。这里只补一支主题色 chevron：
+    墨色 0.62、两笔 1.4，落在 drop-down 那 22 宽的中间，不用系统像素图。
+    """
+
+    def paintEvent(self, event: QPaintEvent | None) -> None:
+        super().paintEvent(event)
+        ink = self.palette().color(QPalette.ColorRole.WindowText)
+        pen = QPen(QColor(ink.red(), ink.green(), ink.blue(), 158))
+        pen.setWidthF(1.4)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        cx = self.width() - 11.0
+        cy = self.height() / 2.0
+        painter.drawPolyline(
+            QPolygonF([
+                QPointF(cx - 3.6, cy - 1.8),
+                QPointF(cx, cy + 2.0),
+                QPointF(cx + 3.6, cy - 1.8),
+            ])
+        )
+        painter.end()
 
 
 class GuiProjectSettings(NDialog):
@@ -81,13 +157,18 @@ class GuiProjectSettings(NDialog):
         self.setWindowTitle(self.tr("Project Settings"))
 
         options = SHARED.project.options
-        self.setMinimumSize(500, 400)
+        # Custom: 最小宽度提到 700。标题撤掉后横向才显出来：侧栏 104 + 间隔 18 +
+        # 版心 16 已占 138，650 只剩 512，比字段行的 560 窄，右列输入框会被切
+        # 在窗口边上（老工程存着 650 的宽度，所以下限必须卡住，不能只改默认值）。
+        self.setMinimumSize(700, 470)
         self.resize(
-            options.getInt("GuiProjectSettings", "winWidth", 650),
+            options.getInt("GuiProjectSettings", "winWidth", 700),
             options.getInt("GuiProjectSettings", "winHeight", 500),
         )
 
         # Title
+        # Custom: 标题只留窗口标题栏一处。内容区原来又顶一行大字「小说设置」，
+        # 跟标题栏重复；这里保留对象只给无障碍名用，不再进布局、不再显示。
         self.titleLabel = NColorLabel(
             self.tr("Project Settings"),
             self,
@@ -95,9 +176,12 @@ class GuiProjectSettings(NDialog):
             scale=NColorLabel.HEADER_SCALE,
             indent=4,
         )
+        self.titleLabel.setVisible(False)
 
         # SideBar
-        self.sidebar = NPagedSideBar(self)
+        # Custom: 跟设置页同一套 —— 扁平样式、无箭头，行高与配色由 applySpecStyles
+        # 按 115 号规格重设；栏自身透明，底色由外裹的 #ProjRail 统一刷。
+        self.sidebar = NPagedSideBar(self, rowScale=2.6, flat=True, labelScale=1.5)
         self.sidebar.setLabelColor(SHARED.theme.helpText)
         self.sidebar.setAccessibleName(self.titleLabel.text())
         self.sidebar.addButton(self.tr("Settings"), self.PAGE_SETTINGS)
@@ -106,17 +190,36 @@ class GuiProjectSettings(NDialog):
         self.sidebar.addButton(self.tr("Importance"), self.PAGE_IMPORT)
         self.sidebar.addButton(self.tr("Auto-Replace"), self.PAGE_REPLACE)
         self.sidebar.buttonClicked.connect(self._sidebarClicked)
+        self.sidebar.setAutoFillBackground(False)
+        self.sidebar.setStyleSheet("QToolBar { background: transparent; border: none; }")
+
+        # Custom: 侧栏底色比正文低一档（跟设置页 106 那个量一致），外裹一层容器
+        # 把整列刷满，否则色块只在栏高范围内，下面露一条底色。
+        self.railBox = QWidget(self)
+        self.railBox.setObjectName("ProjRail")
+        self.railBox.setFixedWidth(104)
+        railLayout = QVBoxLayout(self.railBox)
+        railLayout.setContentsMargins(0, 8, 0, 8)
+        railLayout.setSpacing(0)
+        railLayout.addWidget(self.sidebar)
 
         # Buttons
         self.btnSave = SHARED.theme.getStandardButton(nwStandardButton.SAVE, self)
+        self.btnSave.setObjectName("ProjSave")
         self.btnSave.clicked.connect(self._doSave)
 
         self.btnCancel = SHARED.theme.getStandardButton(nwStandardButton.CANCEL, self)
+        self.btnCancel.setObjectName("ProjCancel")
         self.btnCancel.clicked.connect(self.closeDialog)
 
-        self.btnBox = QDialogButtonBox(self)
-        self.btnBox.addButton(self.btnSave, QtRoleAccept)
-        self.btnBox.addButton(self.btnCancel, QtRoleReject)
+        # Custom: 键序按规范固定「取消在左、主键在右」（NFontDialog 与关于框都这么排）。
+        # 原来用 QDialogButtonBox，Windows 上会把 Accept 排到左边，顺序正好反了。
+        self.btnRow = QHBoxLayout()
+        self.btnRow.setContentsMargins(0, 0, 16, 14)
+        self.btnRow.setSpacing(10)
+        self.btnRow.addStretch(1)
+        self.btnRow.addWidget(self.btnCancel)
+        self.btnRow.addWidget(self.btnSave)
 
         # Content
         SHARED.project.countStatus()
@@ -127,6 +230,22 @@ class GuiProjectSettings(NDialog):
         self.importPage = _StatusPage(self, False)
         self.replacePage = _ReplacePage(self)
 
+        # Custom: 表单页跟设置页同一套 —— 卡片模式（组内一张无边框卡片）、
+        # 不画外框，只留字段自己的发丝线；边距从版心算，不给页面再套一层框。
+        for page in (self.settingsPage, self.goalsPage):
+            page.setFrameShape(QFrame.Shape.NoFrame)
+            page.setCardMode(True)
+            page.setFormMargins(0, 0, 0, 0)
+        self.settingsPage.setFormMargins(16, 18, 16, 12)
+        self.goalsPage.setFormMargins(16, 18, 16, 12)
+
+        # Custom: 固定页（状态/重要性/自动替换）原来各画一圈 StyledPanel 边框，
+        # 跟设置页一张卡片的观感不是一家，一并去掉外框，只靠内边距分块。
+        for page in (self.statusPage, self.importPage, self.replacePage):
+            page.setFrameShape(QFrame.Shape.NoFrame)
+            if page.layout() is not None:
+                page.layout().setContentsMargins(16, 18, 8, 12)
+
         self.mainStack = QStackedWidget(self)
         self.mainStack.addWidget(self.settingsPage)
         self.mainStack.addWidget(self.goalsPage)
@@ -135,33 +254,128 @@ class GuiProjectSettings(NDialog):
         self.mainStack.addWidget(self.replacePage)
 
         # Assemble
-        self.topBox = QHBoxLayout()
-        self.topBox.addWidget(self.titleLabel)
-        self.topBox.addStretch(1)
+        # Custom: 侧栏整列刷到底（跟设置页一样，底色一通到窗口下沿），所以把
+        # 保存/取消那一排收进右侧内容区，而不是压在整个外框的最下面。
+        self.rightBox = QVBoxLayout()
+        self.rightBox.addWidget(self.mainStack, 1)
+        self.rightBox.addLayout(self.btnRow)
+        self.rightBox.setContentsMargins(0, 0, 0, 0)
+        self.rightBox.setSpacing(6)
 
         self.mainBox = QHBoxLayout()
-        self.mainBox.addWidget(self.sidebar)
-        self.mainBox.addWidget(self.mainStack)
+        self.mainBox.addWidget(self.railBox)
+        self.mainBox.addLayout(self.rightBox, 1)
         self.mainBox.setContentsMargins(0, 0, 0, 0)
+        self.mainBox.setSpacing(18)
 
-        self.outerBox = QVBoxLayout()
-        self.outerBox.addLayout(self.topBox)
-        self.outerBox.addLayout(self.mainBox)
-        self.outerBox.addWidget(self.btnBox)
-        self.outerBox.setSpacing(8)
-
-        self.setLayout(self.outerBox)
+        self.setLayout(self.mainBox)
         self.setSizeGripEnabled(True)
 
         # Jump to Specified Page
         self.sidebar.setSelected(gotoPage)
         self._sidebarClicked(gotoPage)
 
+        self._applySkin()
+
         logger.debug("Ready: GuiProjectSettings")
 
     def __del__(self) -> None:  # pragma: no cover
         """Class destructor."""
         logger.debug("Delete: GuiProjectSettings")
+
+    ##
+    #  Internal
+    ##
+
+    def _applySkin(self) -> None:
+        """Custom: 这一窗原来整页是系统原生样子（侧栏选中是系统高亮蓝、表头
+        灰底格里线、控件无框、按钮方角）。改成跟设置页（preferences）同一套：
+        颜色一律从主题 base/default 派生，前景只走墨色透明度梯子，一个十六进
+        制色都不写死，换主题跟着走。
+        """
+        text = QColor(SHARED.theme.getBaseColor("default"))
+        # Custom: 整窗一个底。这一窗是 NDialog，窗口底由它自己按主题窗口色刷，
+        # QSS 盖不住；再让 stack 用编辑器底色刷就会在按钮行上沿露一道接缝。
+        # 所以底板直接取当前 palette 的 Window，侧栏只在这块底上再压一档。
+        base = self.palette().color(QPalette.ColorRole.Window)
+        rail = QColor(base).darker(107)
+        r, g, b = text.red(), text.green(), text.blue()
+        bright = text.name(QColor.NameFormat.HexRgb)
+
+        self.setStyleSheet(
+            "QDialog#GuiProjectSettings { background: %(base)s; }\n"
+            "QWidget#ProjRail { background: %(rail)s; }\n"
+            "QStackedWidget { background: transparent; }\n"
+            "QTreeWidget { background: %(base)s;"
+            " border: 1px solid rgba(%(r)d,%(g)d,%(b)d,0.10);"
+            " border-radius: 6px; outline: none; }\n"
+            "QTreeWidget::item { min-height: 26px; padding-left: 6px; }\n"
+            "QTreeWidget::item:hover { background: rgba(%(r)d,%(g)d,%(b)d,0.05); }\n"
+            "QTreeWidget::item:selected { background: rgba(%(r)d,%(g)d,%(b)d,0.10);"
+            " color: %(bright)s; }\n"
+            "QHeaderView::section { background: transparent; border: none;"
+            " border-bottom: 1px solid rgba(%(r)d,%(g)d,%(b)d,0.12);"
+            " color: rgba(%(r)d,%(g)d,%(b)d,0.52); padding: 5px 6px; font-size: 12px; }\n"
+            "QLineEdit, QComboBox, QDateEdit, QSpinBox, QAbstractSpinBox {"
+            " background: rgba(%(r)d,%(g)d,%(b)d,0.02);"
+            " border: 1px solid rgba(%(r)d,%(g)d,%(b)d,0.16); border-radius: 6px;"
+            " padding: 0 8px; min-height: 28px; color: %(bright)s; }\n"
+            "QLineEdit:hover, QComboBox:hover, QDateEdit:hover, QSpinBox:hover {"
+            " border-color: rgba(%(r)d,%(g)d,%(b)d,0.24); }\n"
+            "QLineEdit:focus, QComboBox:focus, QDateEdit:focus {"
+            " border-color: rgba(%(r)d,%(g)d,%(b)d,0.36); }\n"
+            "QLineEdit:disabled, QComboBox:disabled, QDateEdit:disabled,"
+            " QSpinBox:disabled { color: rgba(%(r)d,%(g)d,%(b)d,0.40); }\n"
+            "QComboBox::drop-down { border: none; width: 22px; }\n"
+            "QComboBox QAbstractItemView { background: %(base)s;"
+            " border: 1px solid rgba(%(r)d,%(g)d,%(b)d,0.16);"
+            " selection-background-color: rgba(%(r)d,%(g)d,%(b)d,0.10);"
+            " selection-color: %(bright)s; }\n"
+            "QToolButton { border: 1px solid rgba(%(r)d,%(g)d,%(b)d,0.20);"
+            " border-radius: 6px; background: transparent; padding: 0; }\n"
+            "QToolButton:hover { background: rgba(%(r)d,%(g)d,%(b)d,0.07); }\n"
+            "QToolButton:pressed { background: rgba(%(r)d,%(g)d,%(b)d,0.12); }\n"
+            "QToolButton:disabled { border-color: rgba(%(r)d,%(g)d,%(b)d,0.10); }\n"
+            "QToolButton::menu-indicator { image: none; width: 0; }\n"
+            % {"base": base.name(), "rail": rail.name(), "bright": bright,
+               "r": r, "g": g, "b": b}
+        )
+
+        # Custom: 侧栏选中改主题色块（暖灰 .10 + 亮字），不再走系统高亮蓝紫。
+        self.sidebar.applySpecStyles(
+            textCol=QColor(text.red(), text.green(), text.blue(), 140),
+            hoverCol=QColor(text.red(), text.green(), text.blue(), 15),
+            onCol=QColor(text.red(), text.green(), text.blue(), 26),
+            textOnCol=QColor(text.red(), text.green(), text.blue(), 255),
+            itemHeight=34,
+            itemFontPx=13,
+            groupCol=QColor(text.red(), text.green(), text.blue(), 82),
+            groupHeight=34,
+            groupFontPx=11,
+        )
+
+        # 保存/取消：一实心一描边，跟进场页那两个键同一套；不带标准图标
+        self.btnSave.setIcon(QIcon())
+        self.btnCancel.setIcon(QIcon())
+        self.btnSave.setFixedHeight(34)
+        self.btnCancel.setFixedHeight(34)
+        self.btnSave.setMinimumWidth(96)
+        self.btnCancel.setMinimumWidth(88)
+        self.btnCancel.setStyleSheet(
+            "QPushButton { background: transparent; color: rgba(%d,%d,%d,0.80);"
+            " border: 1px solid rgba(%d,%d,%d,0.26); border-radius: 6px;"
+            " padding: 0 20px; min-height: 34px; font-size: 13px; }"
+            "QPushButton:hover { background: rgba(%d,%d,%d,0.07);"
+            " border-color: rgba(%d,%d,%d,0.40); }"
+            % (r, g, b, r, g, b, r, g, b, r, g, b)
+        )
+        self.btnSave.setStyleSheet(
+            "QPushButton { background: %s; color: %s; border: none;"
+            " border-radius: 6px; padding: 0 22px; min-height: 34px;"
+            " font-size: 13px; font-weight: 600; }"
+            "QPushButton:hover { background: rgba(%d,%d,%d,0.86); }"
+            % (text.name(), base.name(), r, g, b)
+        )
 
     ##
     #  Events
@@ -293,7 +507,7 @@ class _SettingsPage(NScrollableForm):
 
         # Project Language
         projLang = data.language or CONFIG.guiLocale
-        self.projLang = NComboBox(self)
+        self.projLang = _SkinCombo(self)
         self.projLang.setMinimumWidth(200)
         for tag, language in CONFIG.listLanguages(CONFIG.LANG_PROJ):
             self.projLang.addItem(language, tag)
@@ -488,23 +702,32 @@ class _StatusPage(NFixedPage):
             self._addItem(key, StatusEntry.duplicate(entry))
 
         # List Controls
-        self.addButton = SHARED.theme.getFlatButton(nwToolButton.ADD, self)
+        self.addButton = _flatButton(nwToolButton.ADD, self)
         self.addButton.clicked.connect(self._onItemCreate)
 
-        self.delButton = SHARED.theme.getFlatButton(nwToolButton.REMOVE, self)
+        self.delButton = _flatButton(nwToolButton.REMOVE, self)
         self.delButton.clicked.connect(self._onItemDelete)
 
-        self.upButton = SHARED.theme.getFlatButton(nwToolButton.MOVE_UP, self)
+        self.upButton = _flatButton(nwToolButton.MOVE_UP, self)
         self.upButton.clicked.connect(qtLambda(self._moveItem, -1))
 
-        self.downButton = SHARED.theme.getFlatButton(nwToolButton.MOVE_DOWN, self)
+        self.downButton = _flatButton(nwToolButton.MOVE_DOWN, self)
         self.downButton.clicked.connect(qtLambda(self._moveItem, 1))
 
-        self.importButton = SHARED.theme.getFlatButton(nwToolButton.IMPORT, self)
+        self.importButton = _flatButton(nwToolButton.IMPORT, self)
         self.importButton.clicked.connect(self._importLabels)
 
-        self.exportButton = SHARED.theme.getFlatButton(nwToolButton.EXPORT, self)
+        self.exportButton = _flatButton(nwToolButton.EXPORT, self)
         self.exportButton.clicked.connect(self._exportLabels)
+
+        # Custom: 列表右侧那排键原来紧贴列表与窗口右缘、大小各一。统一成 28 方块、
+        # 图标 16、彼此留 6，右侧再留 8，跟设置页小键同一套边距与描边（见 _applySkin）。
+        for _btn in (
+            self.addButton, self.delButton, self.upButton,
+            self.downButton, self.importButton, self.exportButton,
+        ):
+            _btn.setFixedSize(28, 28)
+            _btn.setIconSize(QSize(16, 16))
 
         # Edit Form
         self.editName = QLineEdit(self)
@@ -517,7 +740,7 @@ class _StatusPage(NFixedPage):
         self.labelName.setBuddy(self.editName)
 
         # Icon Colours
-        self.iconColor = NComboBox(self)
+        self.iconColor = _SkinCombo(self)
         self.iconColor.setMinimumWidth(200)
         self.iconColor.setEnabled(False)
         self.iconColor.addItem(self.tr("Custom"), CUSTOM_COL)
@@ -557,8 +780,16 @@ class _StatusPage(NFixedPage):
         self.labelShape = QLabel(self.tr("Shape"), self)
         self.labelShape.setBuddy(self.iconColor)
 
+        # Custom: 颜色/形状两键并进 126 这批 —— 28 方块、图标 16，描边与悬停走
+        # _applySkin 里那套 QToolButton。
+        for _btn in (self.colorButton, self.shapeButton):
+            _btn.setFixedSize(28, 28)
+            _btn.setIconSize(QSize(16, 16))
+
         # Assemble
         self.listControls = QVBoxLayout()
+        self.listControls.setContentsMargins(12, 0, 10, 0)
+        self.listControls.setSpacing(6)
         self.listControls.addWidget(self.addButton)
         self.listControls.addWidget(self.delButton)
         self.listControls.addWidget(self.upButton)
@@ -855,11 +1086,16 @@ class _ReplacePage(NFixedPage):
         self.listBox.setSortingEnabled(True)
 
         # List Controls
-        self.addButton = SHARED.theme.getFlatButton(nwToolButton.ADD, self)
+        self.addButton = _flatButton(nwToolButton.ADD, self)
         self.addButton.clicked.connect(self._onEntryCreated)
 
-        self.delButton = SHARED.theme.getFlatButton(nwToolButton.REMOVE, self)
+        self.delButton = _flatButton(nwToolButton.REMOVE, self)
         self.delButton.clicked.connect(self._onEntryDeleted)
+
+        # Custom: 跟状态页那排键同一套 —— 28 方块、图标 16、彼此留 6、右侧留 8。
+        for _btn in (self.addButton, self.delButton):
+            _btn.setFixedSize(28, 28)
+            _btn.setIconSize(QSize(16, 16))
 
         # Settings
         self.swtIgnoreCase = NSwitch(self, height=iPx)
@@ -883,6 +1119,8 @@ class _ReplacePage(NFixedPage):
 
         # Assemble
         self.listControls = QVBoxLayout()
+        self.listControls.setContentsMargins(12, 0, 10, 0)
+        self.listControls.setSpacing(6)
         self.listControls.addWidget(self.addButton)
         self.listControls.addWidget(self.delButton)
         self.listControls.addStretch(1)

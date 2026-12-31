@@ -127,6 +127,17 @@ class NScrollableForm(QScrollArea):
         # 进了分组就指向那一页的容器布局。
         self._target: QVBoxLayout = self._layout
 
+        # Custom: 卡片模式。开启后同一组内的设置项不再直接铺在页面上，而是
+        # 装进一张无边框卡片（底色与圆角由调用方用 QSS 给），卡片上方一行
+        # 分组小标题。默认关闭，其它窗口保持上游原样。
+        self._cardMode = False
+        self._cardName = "PrefCard"
+        self._cardLabelName = "PrefGroupLabel"
+        self._cardMargin: tuple[int, int, int, int] = (18, 14, 18, 14)
+        self._card: QWidget | None = None
+        self._cardLayout: QVBoxLayout | None = None
+        self._cardHost: QVBoxLayout | None = None
+
         self._widget = QWidget(self)
         self._widget.setLayout(self._layout)
 
@@ -187,6 +198,48 @@ class NScrollableForm(QScrollArea):
         """Custom: set the alignment of the setting labels."""
         self._labelAlign = align
 
+    def setCardMode(
+        self,
+        enabled: bool = True,
+        cardName: str = "PrefCard",
+        margins: tuple[int, int, int, int] = (18, 0, 18, 0),
+    ) -> None:
+        """Custom: wrap each group of rows in a card widget.
+
+        The card's background and radius come from the caller's stylesheet
+        via the object name, so no colour is decided here.
+        """
+        self._cardMode = enabled
+        self._cardName = cardName
+        self._cardMargin = margins
+
+    def setFormMargins(self, left: int, top: int, right: int, bottom: int) -> None:
+        """Custom: set the outer margin of the scrollable form content."""
+        self._layout.setContentsMargins(left, top, right, bottom)
+
+    def _rowTarget(self) -> QVBoxLayout:
+        """Custom: the layout the next row is appended to.
+
+        In card mode each run of rows gets its own card, created on demand.
+        """
+        if not self._cardMode:
+            return self._target
+        if self._card is None:
+            card = QWidget(self._widget)
+            card.setObjectName(self._cardName)
+            cardLayout = QVBoxLayout()
+            cardLayout.setContentsMargins(*self._cardMargin)
+            # Custom: 行距由每项自己的 16/16 内边距给，卡内不再叠一层间距
+            cardLayout.setSpacing(0)
+            card.setLayout(cardLayout)
+            host = self._cardHost if self._cardHost is not None else self._target
+            host.addWidget(card)
+            self._card = card
+            self._cardLayout = cardLayout
+        if self._cardLayout is not None:
+            return self._cardLayout
+        return self._target
+
     ##
     #  Methods
     ##
@@ -239,7 +292,16 @@ class NScrollableForm(QScrollArea):
         qLabel.setAlignment(qtVisualAlign(self, QtAlignLeftMiddle))
         qLabel.setContentsMargins(0, 4, 0, 4)
 
-        if identifier is not None and self._largeHeadings:
+        if identifier is not None:
+            # Custom: 换页等于换卡片，旧卡在这里关掉
+            self._card = None
+            self._cardLayout = None
+
+        if identifier is not None and self._cardMode:
+            # Custom: 卡片模式下的页主标题（22px/600、与第一组间距 20）
+            qLabel.setObjectName("PrefHeading")
+            qLabel.setContentsMargins(0, 0, 0, 20)
+        elif identifier is not None and self._largeHeadings:
             # Custom: 每一页顶上的节标题放大成整页主标题
             headFont = QFont(SHARED.theme.guiFontB)
             headFont.setPointSizeF(headFont.pointSizeF() * 1.75)
@@ -247,20 +309,43 @@ class NScrollableForm(QScrollArea):
             qLabel.setContentsMargins(0, 8, 0, 16)
         else:
             qLabel.setFont(SHARED.theme.guiFontB)
+            if self._cardMode and identifier is None:
+                # Custom: 卡片上方的分组小标题（11.5/.40，与卡片间距 8、左缩进 2）
+                qLabel.setObjectName("PrefGroupLabel")
+                qLabel.setContentsMargins(2, 0, 0, 8)
+                self._card = None
+                self._cardLayout = None
 
         if identifier is not None:
             box = QWidget(self._widget)
             boxLayout = QVBoxLayout()
             boxLayout.setContentsMargins(0, 0, 0, 0)
-            boxLayout.setSpacing(self._layout.spacing())
+            boxLayout.setSpacing(0 if self._cardMode else self._layout.spacing())
             box.setLayout(boxLayout)
             self._layout.addWidget(box)
             self._sections[identifier] = qLabel
             self._sectionBox[identifier] = box
             self._sectionLayout[identifier] = boxLayout
             self._buildSection = identifier
-            self._target = boxLayout
             boxLayout.addWidget(qLabel)
+            if self._cardMode:
+                # Custom: 页主标题之后开第一张卡，页内各组都落在自己的卡里
+                self._cardHost = boxLayout
+                self._target = self._rowTarget()
+            else:
+                self._target = boxLayout
+            self._first = False
+            return
+
+        if self._cardMode:
+            # Custom: 分组小标题自己落在卡外，之后另起一张卡
+            host = self._cardHost if self._cardHost is not None else self._target
+            if host.count():
+                qLabel.setContentsMargins(2, 20, 0, 8)
+            host.addWidget(qLabel)
+            self._card = None
+            self._cardLayout = None
+            self._target = self._rowTarget()
             self._first = False
             return
 
@@ -281,11 +366,22 @@ class NScrollableForm(QScrollArea):
     ) -> None:
         """Add a label and a widget as a new row of the form."""
         row = QHBoxLayout()
-        row.setSpacing(12)
+        # Custom: 卡片模式下每项自带 16/18 的内边距（见 115 号稿二口径），
+        # 行距靠内边距而不是压缩行距，一行高度约 70。
+        if self._cardMode:
+            row.setSpacing(20)
+            row.setContentsMargins(0, 16, 0, 16)
+        else:
+            row.setSpacing(12)
+
+        indent = 0 if self._cardMode else self._indent
 
         if isinstance(widget, list):
             wBox = QHBoxLayout()
             wBox.setContentsMargins(0, 0, 0, 0)
+            if self._cardMode:
+                # Custom: 一行里并排的几个控件之间留 10，别用行间距 20
+                wBox.setSpacing(10)
             for item in widget:
                 if isinstance(item, QWidget):
                     wBox.addWidget(item)
@@ -299,8 +395,10 @@ class NScrollableForm(QScrollArea):
 
         qLabel = QLabel(label or "", self)
         qLabel.setAlignment(qtVisualAlign(self, self._labelAlign))
-        qLabel.setIndent(self._indent)
+        qLabel.setIndent(indent)
         qLabel.setBuddy(qWidget)
+        if self._cardMode:
+            qLabel.setObjectName("PrefItemLabel")
         if editable:
             self._editableLabel[editable] = qLabel
 
@@ -311,15 +409,17 @@ class NScrollableForm(QScrollArea):
                 color=self._helpCol,
                 scale=self._fontScale,
                 wrap=True,
-                indent=self._indent,
+                indent=indent,
             )
             qHelp.setAlignment(qtVisualAlign(self, self._labelAlign))
             qHelp.setBuddy(qWidget)
+            if self._cardMode:
+                qHelp.setObjectName("PrefHelpLabel")
             qWidget.setAccessibleDescription(helpText)
             labelBox = QVBoxLayout()
+            labelBox.setSpacing(3)
             labelBox.addWidget(qLabel, 0)
             labelBox.addWidget(qHelp, 1)
-            labelBox.setSpacing(0)
             row.addLayout(labelBox, stretch[0])
             if editable:
                 self._editableHelp[editable] = qHelp
@@ -329,23 +429,38 @@ class NScrollableForm(QScrollArea):
         if isinstance(unit, str):
             qUnit = QLabel(unit, self)
             qUnit.setBuddy(qWidget)
+            if self._cardMode:
+                qUnit.setObjectName("PrefUnitLabel")
             qWidget.setAccessibleDescription(f"{unit}. {qWidget.accessibleDescription()}")
             box = QHBoxLayout()
             box.addWidget(qWidget, 1)
             box.addWidget(qUnit, 0)
             row.addLayout(box, stretch[1])
+            if self._cardMode:
+                # Custom: 控件与项名顶对齐，不跟整行垂直居中（115 号口径）
+                box.setAlignment(Qt.AlignmentFlag.AlignTop)
+                # Custom: 单位紧跟数字框，中间不留一段被拉伸的空档
+                box.setSpacing(6)
+                box.setStretch(0, 0)
             if editable:
                 self._editableUnit[editable] = qUnit
         elif isinstance(button, QAbstractButton):
             box = QHBoxLayout()
+            box.setSpacing(10 if self._cardMode else 6)
             box.addWidget(qWidget, 1)
             box.addWidget(button, 0)
             row.addLayout(box, stretch[1])
+            if self._cardMode:
+                box.setAlignment(Qt.AlignmentFlag.AlignTop)
+                # Custom: 带按钮的行整体仍占一个控件宽度，输入框相应让出按钮位
+                qWidget.setProperty("prefTrailButton", True)
         else:
             row.addWidget(qWidget, stretch[1])
+            if self._cardMode:
+                row.setAlignment(qWidget, Qt.AlignmentFlag.AlignTop)
 
         self._first = False
-        self._target.addLayout(row)
+        self._rowTarget().addLayout(row)
         if label:
             key = label.strip()
             self._index[key] = qWidget

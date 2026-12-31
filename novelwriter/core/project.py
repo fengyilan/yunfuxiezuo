@@ -561,14 +561,30 @@ class NWProject:
 
     def setDefaultStatusImport(self) -> None:
         """Set the default status and importance values."""
-        self._data.itemStatus.add(None, self.tr("New"), "faded", "STAR", 0)
-        self._data.itemStatus.add(None, self.tr("Note"), "red", "TRIANGLE", 0)
-        self._data.itemStatus.add(None, self.tr("Draft"), "yellow", "CIRCLE_T", 0)
-        self._data.itemStatus.add(None, self.tr("Finished"), "green", "STAR", 0)
-        self._data.itemImport.add(None, self.tr("New"), "purple", "SQUARE", 0)
-        self._data.itemImport.add(None, self.tr("Minor"), "purple", "BLOCK_2", 0)
-        self._data.itemImport.add(None, self.tr("Major"), "purple", "BLOCK_3", 0)
-        self._data.itemImport.add(None, self.tr("Main"), "purple", "BLOCK_4", 0)
+        # Custom: 2026-12-30 船长定的四档状态名与配色（大纲 / 初稿 / 编辑 / 完稿），
+        # 第四档由 STAR 改 SQUARE。只改默认表、不迁移：老工程里已存的状态名原样
+        # 保留，新建的小说才用这套。源串故意换成 "Outline" / "First Draft" /
+        # "Editing" / "Final Draft"，因为它们不进 zh_CN 目录，中文由
+        # zh_fallback 供；若沿用旧串 "New" / "Note" / "Draft"，中文目录里
+        # “笔记”这类词被别处复用（如笔记根文件夹），全局改词会波及别处。
+        # 合并注（锚 2026-12-30）：硬编码中文那版按帆的写法撤掉，颜色 blue/SQUARE
+        # 暂按帆版落地，第二档 red/blue、第四档 STAR/SQUARE 仍待船长一句。
+        self._data.itemStatus.add(None, self.tr("Outline"), "faded", "STAR", 0)
+        self._data.itemStatus.add(None, self.tr("First Draft"), "blue", "TRIANGLE", 0)
+        self._data.itemStatus.add(None, self.tr("Editing"), "yellow", "CIRCLE_T", 0)
+        self._data.itemStatus.add(None, self.tr("Final Draft"), "green", "SQUARE", 0)
+        # Custom: 2026-12-30 船长定的重要性四档名（未定 / 次要 / 重要 / 核心）
+        # 与形状（BARS_1~4，一条到四条竖条）。老名字 New/Minor/Major/Main 落成
+        # 新建/次要/主要/主要的：头一档跟状态头一档撞名，三四档只差一个"的"，
+        # 第四档又没表达"最重要"。改名的源串同上，取不进 zh_CN 目录的中性词，
+        # 中文由 zh_fallback 供："Major" 在目录里已有译文（主要的），不能用。
+        # 形状换成 BARS_1~4 是让菜单图标和树上画的竖条对得上（上游 status.py
+        # 本来就有这四种）。老工程里存的是 SQUARE/BLOCK_*，projrow 的 _IMPORT_BARS
+        # 保留旧 key 兼容，这里不迁移。
+        self._data.itemImport.add(None, self.tr("Undecided"), "purple", "BARS_1", 0)
+        self._data.itemImport.add(None, self.tr("Minor"), "purple", "BARS_2", 0)
+        self._data.itemImport.add(None, self.tr("Significant"), "purple", "BARS_3", 0)
+        self._data.itemImport.add(None, self.tr("Core"), "purple", "BARS_4", 0)
 
     def setProjectLang(self, language: str | None, rtl: bool) -> None:
         """Set the project-specific language."""
